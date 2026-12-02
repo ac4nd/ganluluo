@@ -28,6 +28,7 @@ from app.assistant.shapefit.graph import haversine_m
 from app.assistant.shapefit.similarity import shape_similarity
 from app.assistant.shapes import SHAPE_LABELS, build_shape, detect_shape_in_name
 from app.assistant.tools import route_card
+from app.domains.sports.gpx_export import Point, build_gpx
 from app.models.creative import CreativeRoute
 from app.models.route import Route
 from app.models.user import User
@@ -243,3 +244,56 @@ def summary_text(payload: dict) -> str:
     for warning in payload.get("warnings") or []:
         text += f"\n{warning}"
     return text
+
+
+def walking_segments(result: dict) -> list[list[Point]]:
+    """落库结果（WGS-84）→ 按行走顺序的轨迹段：接驳去程 → 环线各段 → 接驳回程。
+
+    展示时接驳段是"去程 + 回程"合写、排在环线之前（只为画图）；导出必须还原成
+    真实步行顺序：起点 → 环线入口锚点 → 环线（闭合于入口）→ 原路返回起点。
+    接驳为两点直线（展示无回程）时同样补上返回段。直线连接（connector）照常输出，
+    由 export_gpx 在描述里告警。
+    """
+    segments = result.get("segments") or []
+    if not segments:
+        return []
+
+    def pts(seg: dict) -> list[Point]:
+        return [(float(p[0]), float(p[1]), None) for p in seg.get("points") or []]
+
+    has_access = segments[0].get("kind") == "access"
+    loop_pts = [pts(s) for s in (segments[1:] if has_access else segments) if s.get("points")]
+    if not loop_pts or not has_access:
+        return loop_pts
+    access = pts(segments[0])
+    entry = loop_pts[0][0][:2]
+    cut = next((i for i, p in enumerate(access) if p[:2] == entry), len(access) - 1)
+    out = access[: cut + 1]
+    return [out, *loop_pts, list(reversed(out))]
+
+
+def export_gpx(row: CreativeRoute) -> tuple[str, str]:
+    """形状路线 → (GPX 1.1 文本, 建议文件名)。
+
+    坐标取落库的 WGS-84 result（GPX 标准），绝不用 GCJ-02 展示载荷；描述里带上
+    相似度/贴合率/里程与全部告警（直线连接、攀爬），导入两步路、手表后仍能看到。
+    点列损坏/为空 → ValueError("轨迹点不足")。
+    """
+    data: dict[str, Any] = dict(row.result)
+    label = SHAPE_LABELS.get(str(data.get("shape") or row.shape), str(row.shape))
+    name = f"{label}路线"
+    fit_ratio = data.get("fit_ratio")
+    desc = f"相似度 {round(float(data.get('similarity') or 0.0) * 100)}%"
+    if fit_ratio is not None:
+        desc += f"，贴合率 {round(float(fit_ratio) * 100)}%"
+    desc += (f"，环线 {float(data.get('loop_km') or 0.0):.1f} km，"
+             f"总长 {float(data.get('total_km') or 0.0):.1f} km")
+    connector_km = float(data.get("connector_km") or 0.0)
+    if connector_km > 0:
+        desc += f"；含 {connector_km:.1f} km 直线连接段，不可直接通行"
+    if data.get("has_climb"):
+        desc += "；含需要攀爬的路段"
+    warnings = [str(w) for w in data.get("warnings") or []]
+    if warnings:
+        desc += "；" + "；".join(warnings)
+    return build_gpx(name, walking_segments(data), description=desc), f"{name}.gpx"

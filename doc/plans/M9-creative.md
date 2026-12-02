@@ -166,3 +166,11 @@
 - 旋转 × 缩放搜索是拟合质量的关键；质量只在真实路网上可验，Task 3 用真实数据定阈值
 - 路网缓存只缓存 OSM ways，库内轨迹每次并入（随上传增长）
 - Overpass 公共实例不稳（本机实测主站满载/镜像不通），默认镜像顺序取本机实测可用的 mail.ru 在前；生产应自建（defer）
+
+## 追加：GPX 导出（2026-12-03）
+
+导入两步路、手表等工具用；仅后端接口，小程序尚无下载入口（KML/KMZ 未做）。共用纯函数 `app/domains/sports/gpx_export.py`（`build_gpx` / `attachment_headers` / `segment_from_track_points`），坐标一律 WGS-84（GPX 标准，不用 GCJ-02 展示值）。
+
+- `GET /assistant/creative/{id}/gpx`（仅本人，他人与不存在一律 404）：按真实步行顺序输出 接驳去程 → 环线各段 → 接驳回程（展示载荷里接驳是去程+回程合写并排在环线之前，只为画图）；文件名 `{形状}路线.gpx`，描述里带相似度/贴合率/里程与全部告警（直线连接不可通行、攀爬）。真实路网验证：福田 CBD 爱心 18 段，段间首尾相接、起终点重合，文件内 9.223 km vs 落库 9.213 km
+- `GET /routes/{id}/gpx`（可见性与详情一致，按 id 看得到即可导出）：**已发布**路线优先原样返回上传的原始文件（`POST /tracks` 落盘的那份）；草稿不外发原始文件（可能带作者/时间戳等元数据，而按 id 访问是公开的），与"文件丢失/损坏"一样回退到库内简化点 `track_points`（`POST /routes/{id}/track` 只落简化点不落文件）；都没有可用点 → 404「该路线没有可导出的轨迹」
+- 响应：`Content-Type: application/gpx+xml`；`Content-Disposition: attachment; filename="<ASCII 兜底>.gpx"; filename*=UTF-8''<百分号编码>`（路线名去控制字符/引号，防头部注入）

@@ -260,6 +260,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/assistant/creative/{creative_id}/gpx": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download Creative Gpx
+         * @description 形状路线 GPX 下载（仅本人；与详情同口径的 404）。
+         *
+         *     坐标为落库的 WGS-84（不是展示用的 GCJ-02），按真实步行顺序输出：
+         *     接驳去程 → 环线 → 接驳回程。
+         */
+        get: operations["download_creative_gpx_assistant_creative__creative_id__gpx_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/assistant/memory": {
         parameters: {
             query?: never;
@@ -552,6 +575,30 @@ export interface paths {
         };
         /** Get Route */
         get: operations["get_route_routes__route_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/routes/{route_id}/gpx": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download Route Gpx
+         * @description 路线库 GPX 下载（WGS-84）。可见性与详情一致：按 id 看得到就能导出。
+         *
+         *     已发布路线优先原样返回上传的原始文件（POST /tracks 落盘的那份，含用户自己的
+         *     时间戳）；草稿、或文件丢失/损坏时，回退到库内简化点 route.track_points
+         *     （POST /routes/{id}/track 只落简化点、不落文件）。两处都没有可用轨迹点 → 404。
+         */
+        get: operations["download_route_gpx_routes__route_id__gpx_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1667,6 +1714,37 @@ export interface operations {
             };
         };
     };
+    download_creative_gpx_assistant_creative__creative_id__gpx_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                creative_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_memory_assistant_memory_get: {
         parameters: {
             query?: never;
@@ -2322,6 +2400,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RouteDetailOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    download_route_gpx_routes__route_id__gpx_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                route_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description Validation Error */

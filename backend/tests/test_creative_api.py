@@ -1,7 +1,8 @@
-"""形状轨迹 API：POST /assistant/creative 与 GET /assistant/creative/{id}。
+"""形状轨迹 API：POST /assistant/creative、GET /assistant/creative/{id} 及其 /gpx 下载。
 
 引擎经 generate 打桩（不触网）；错误映射、参数校验、归属与鉴权逐项覆盖。
 """
+import gpxpy
 import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
@@ -12,6 +13,7 @@ from app.assistant.gcj02 import wgs84_to_gcj02
 from app.assistant.roadnet.overpass import RoadNetUnavailable
 from app.assistant.shapefit.fit import ShapeFitError
 from app.core.db import get_session
+from app.domains.sports.gpx_export import GPX_MEDIA_TYPE
 from app.main import create_app
 from app.models.creative import CreativeRoute
 from app.models.user import User
@@ -194,3 +196,54 @@ async def test_creative_requires_auth(api):
     assert r.status_code == 401
     r = await client.get("/assistant/creative/1")
     assert r.status_code == 401
+    r = await client.get("/assistant/creative/1/gpx")
+    assert r.status_code == 401
+
+
+async def test_get_creative_gpx_export(api, db):
+    """GPX 下载：仅本人可下；坐标是落库的 WGS-84 原值（不是 GCJ-02 展示值）；附件响应头。"""
+    _app, client = api
+    tokens = await register_and_login(client, email="gpx-own@b.com")
+    uid = await user_id_by_email(db, "gpx-own@b.com")
+    result = canned_result("heart")
+    row = CreativeRoute(user_id=uid, shape="heart", origin_lat=CENTER[0], origin_lon=CENTER[1],
+                        radius_m=800.0, similarity=0.82, loop_km=4.2, access_km=0.3,
+                        total_km=4.5, connector_km=0.0, has_climb=False, warnings=[],
+                        result=result)
+    db.add(row)
+    await db.commit()
+    url = f"/assistant/creative/{row.id}/gpx"
+    r = await client.get(url, headers={"Authorization": f"Bearer {tokens['access_token']}"})
+    assert r.status_code == 200
+    assert r.headers["content-type"].startswith(GPX_MEDIA_TYPE)
+    assert "filename*=UTF-8''" in r.headers["content-disposition"]
+    pts = gpxpy.parse(r.text).tracks[0].segments[0].points
+    first = result["segments"][0]["points"][0]
+    assert (pts[0].latitude, pts[0].longitude) == pytest.approx((first[0], first[1]))
+    gcj_lat = wgs84_to_gcj02(first[0], first[1])[0]
+    assert abs(pts[0].latitude - gcj_lat) > 1e-5  # 绝非展示用的 GCJ-02
+
+    # 他人的行与不存在的 id 一律 404（与详情同口径，不泄露存在性）
+    tokens_b = await register_and_login(client, email="gpx-other@b.com")
+    r = await client.get(url, headers={"Authorization": f"Bearer {tokens_b['access_token']}"})
+    assert r.status_code == 404
+    r = await client.get("/assistant/creative/999999/gpx",
+                         headers={"Authorization": f"Bearer {tokens['access_token']}"})
+    assert r.status_code == 404
+
+
+async def test_get_creative_gpx_empty_result_404(api, db):
+    """result JSON 里没有可用轨迹点（早期落库行/数据损坏）→ 404，而不是 500。"""
+    _app, client = api
+    tokens = await register_and_login(client, email="gpx-empty@b.com")
+    uid = await user_id_by_email(db, "gpx-empty@b.com")
+    row = CreativeRoute(user_id=uid, shape="star", origin_lat=CENTER[0], origin_lon=CENTER[1],
+                        radius_m=600.0, similarity=0.8, loop_km=1.0, access_km=0.0,
+                        total_km=1.0, connector_km=0.0, has_climb=False, warnings=[],
+                        result={"shape": "star", "segments": [{"kind": "road", "points": []}]})
+    db.add(row)
+    await db.commit()
+    r = await client.get(f"/assistant/creative/{row.id}/gpx",
+                         headers={"Authorization": f"Bearer {tokens['access_token']}"})
+    assert r.status_code == 404
+    assert r.json()["detail"] == "该路线没有可导出的轨迹"

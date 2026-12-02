@@ -1,10 +1,15 @@
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import update
+import gpxpy
+import pytest
+from sqlalchemy import select, update
 
+from app.domains.sports import track_store
 from app.models.route import Route
+from app.models.track import RouteTrack
 from app.seeds.seed_routes import seed_routes
 
+from .test_auth_login import register_and_login
 from .test_track_service import GPX
 
 
@@ -88,7 +93,6 @@ async def test_create_requires_auth(client, db):
 
 
 async def test_create_ok_and_detail(client, db):
-    from .test_auth_login import register_and_login
     tokens = await register_and_login(client, email="cr@b.com")
     h = {"Authorization": f"Bearer {tokens['access_token']}"}
     body = {"name": "新测试线", "region": "测试区域", "sport": "hiking",
@@ -224,3 +228,117 @@ async def test_service_list_routes_default_no_pagination(db):
     from app.domains.sports import route_service
     rows = await route_service.list_routes(db)
     assert len(rows) == 6
+
+
+# ---------- GPX 导出：GET /routes/{id}/gpx ----------
+
+
+@pytest.fixture()
+def tmp_tracks_dir(tmp_path, monkeypatch):
+    # 上传目录指到临时路径（同 test_tracks_api），原始文件测试不污染真实 backend/uploads/
+    d = tmp_path / "tracks"
+    monkeypatch.setattr(track_store, "uploads_dir", d)
+    return d
+
+
+async def _upload_track(client, name: str, email: str) -> int:
+    """走真实的 POST /tracks 管线：落原始文件 + route/route_tracks 两行，返回 route_id。"""
+    tokens = await register_and_login(client, email=email)
+    h = {"Authorization": f"Bearer {tokens['access_token']}"}
+    r = await client.post("/tracks", headers=h,
+                          files={"file": ("a.gpx", GPX.encode("utf-8"), "application/gpx+xml")},
+                          data={"name": name, "region": "云南", "sport": "hiking"})
+    assert r.status_code == 201
+    return int(r.json()["route_id"])
+
+
+async def test_export_gpx_generated_from_track_points(client, db):
+    """/routes/{id}/track 只落简化点、不落文件：由 track_points 生成单段 GPX（带海拔）。"""
+    await seed_routes(db)
+    r = await client.post("/routes/1/track", content=GPX.encode(),
+                          headers={"Content-Type": "text/plain"})
+    assert r.status_code == 200
+    r = await client.get("/routes/1/gpx")
+    assert r.status_code == 200
+    assert r.headers["content-type"].startswith("application/gpx+xml")
+    assert "filename*=UTF-8''" in r.headers["content-disposition"]
+    track = gpxpy.parse(r.text).tracks[0]
+    assert track.name == "雨崩徒步（神瀑+冰湖精华线）"
+    pts = track.segments[0].points
+    assert len(pts) >= 2 and all(p.elevation is not None for p in pts)
+    assert (pts[0].latitude, pts[0].longitude) == (30.12, 118.82)
+
+
+async def _publish(db, rid: int) -> None:
+    """POST /tracks 落的是草稿（管理端发布）；测试直接置为已发布。"""
+    route = await db.get(Route, rid)
+    assert route is not None
+    route.status = "published"
+    await db.commit()
+
+
+async def test_export_gpx_returns_uploaded_file_verbatim(client, db, tmp_tracks_dir):
+    """已发布路线：原样返回上传的那份文件（含用户自己的时间戳/元数据）；
+    全中文路线名走 ASCII 兜底 + RFC 5987 的 UTF-8 文件名。"""
+    rid = await _upload_track(client, "原始轨迹", "verbatim-dl@b.com")
+    await _publish(db, rid)
+    r = await client.get(f"/routes/{rid}/gpx")
+    assert r.status_code == 200
+    assert r.headers["content-type"].startswith("application/gpx+xml")
+    assert r.text == GPX
+    assert r.headers["content-disposition"] == (
+        'attachment; filename="route.gpx"; filename*=UTF-8\'\'%E5%8E%9F%E5%A7%8B%E8%BD%A8%E8%BF%B9.gpx')
+
+
+async def test_export_gpx_draft_uses_track_points_not_original(client, db, tmp_tracks_dir):
+    """草稿（未审核）不外发原始文件——它可能带作者/时间戳等元数据，而按 id 访问
+    是公开的；只给库内简化点（与详情接口已暴露的信息一致）。"""
+    rid = await _upload_track(client, "草稿轨迹", "draft-dl@b.com")
+    r = await client.get(f"/routes/{rid}/gpx")
+    assert r.status_code == 200
+    assert r.text != GPX
+    track = gpxpy.parse(r.text).tracks[0]
+    assert track.name == "草稿轨迹" and len(track.segments[0].points) >= 2
+
+
+async def test_export_gpx_falls_back_when_file_missing(client, db, tmp_tracks_dir):
+    """原始文件丢失（存储被清理/迁移未带文件）时回退到库内简化点，下载不 500。"""
+    rid = await _upload_track(client, "原始轨迹", "missing-dl@b.com")
+    await _publish(db, rid)
+    for f in tmp_tracks_dir.glob("*.gpx"):
+        f.unlink()
+    r = await client.get(f"/routes/{rid}/gpx")
+    assert r.status_code == 200
+    track = gpxpy.parse(r.text).tracks[0]
+    assert track.name == "原始轨迹" and len(track.segments[0].points) >= 2
+    assert r.text != GPX  # 不是原文件，是由 track_points 重新生成的
+
+
+async def test_export_gpx_404_without_track_or_route(client, db, tmp_tracks_dir):
+    await seed_routes(db)
+    r = await client.get("/routes/1/gpx")  # 种子线没有轨迹
+    assert r.status_code == 404
+    assert r.json()["detail"] == "该路线没有可导出的轨迹"
+    r = await client.get("/routes/999/gpx")
+    assert r.status_code == 404
+    assert r.json()["detail"] == "路线不存在"
+    assert (await db.execute(select(RouteTrack))).scalars().all() == []  # 导出不写库
+
+
+async def test_export_gpx_without_elevation(client, db, tmp_tracks_dir):
+    """track_points 没有海拔（库内只有经纬度的路线）：照样可导出，<ele> 省略。"""
+    tokens = await register_and_login(client, email="noele-dl@b.com")
+    h = {"Authorization": f"Bearer {tokens['access_token']}"}
+    r = await client.post("/routes", headers=h, json={
+        "name": "无海拔线", "region": "测试区域", "sport": "hiking",
+        "difficulty": 2, "distance_km": 5.0, "climb_m": 100})
+    assert r.status_code == 201
+    rid = r.json()["id"]
+    route = await db.get(Route, rid)
+    route.track_points = [{"lat": 30.0, "lon": 119.0}, {"lat": 30.01, "lon": 119.01}]
+    await db.commit()
+    r = await client.get(f"/routes/{rid}/gpx")
+    assert r.status_code == 200
+    pts = gpxpy.parse(r.text).tracks[0].segments[0].points
+    assert [(p.latitude, p.longitude, p.elevation) for p in pts] == [
+        (30.0, 119.0, None), (30.01, 119.01, None)]

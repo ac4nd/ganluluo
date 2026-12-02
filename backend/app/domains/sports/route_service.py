@@ -3,8 +3,10 @@ from datetime import datetime
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.domains.sports import track_store
 from app.domains.sports.route_schemas import RouteIn
 from app.models.route import Route
+from app.models.track import RouteTrack
 
 _VALID_SORTS = {"new", "points"}
 
@@ -61,6 +63,26 @@ async def list_routes(session: AsyncSession, sport: str | None = None, region: s
 
 async def get_route(session: AsyncSession, route_id: int) -> Route | None:
     return (await session.execute(select(Route).where(Route.id == route_id))).scalar_one_or_none()
+
+
+async def original_track_file(session: AsyncSession, route: Route) -> str | None:
+    """已发布路线上传时的原始 GPX 文件文本；其余一律 None。
+
+    原始文件可能带作者/时间戳等元数据，而按 id 访问是公开的：只在路线已发布
+    （审核通过）时原样对外，草稿回退到库内简化点（与详情接口暴露的信息一致）。
+    没有 route_tracks 行，或文件丢失/损坏/key 非法 → None。
+    """
+    if route.status != "published":
+        return None
+    row = (await session.execute(
+        select(RouteTrack).where(RouteTrack.route_id == route.id).order_by(RouteTrack.id)
+    )).scalars().first()
+    if row is None:
+        return None
+    try:
+        return track_store.read_gpx(row.gpx_object)
+    except (OSError, ValueError):
+        return None
 
 
 async def create_route(session: AsyncSession, data: RouteIn) -> Route:

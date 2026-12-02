@@ -1,4 +1,4 @@
-"""形状轨迹端点（M9 creative）：POST /assistant/creative 生成并落库、GET 归属查询。
+"""形状轨迹端点（M9 creative）：POST /assistant/creative 生成并落库、GET 归属查询与 GPX 下载。
 
 与 chat SSE 同款短窗防刷（5/minute per-user）。错误映射（引擎/数据源异常 →
 结构化错误体，而非 HTTPException.detail）：
@@ -10,9 +10,8 @@
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user
@@ -23,6 +22,7 @@ from app.assistant.shapefit.fit import ShapeFitError
 from app.assistant.shapes import SHAPE_KEYWORDS
 from app.core.db import get_session
 from app.core.rate_limit import limiter, user_key
+from app.domains.sports.gpx_export import GPX_MEDIA_TYPE, attachment_headers
 from app.models.creative import CreativeRoute
 from app.models.user import User
 
@@ -67,13 +67,33 @@ async def create_creative(request: Request, body: CreativeIn,
                         content=creative_service.display_payload(row, row_id=row.id))
 
 
+async def _owned_creative(session: AsyncSession, creative_id: int, user: User) -> CreativeRoute:
+    # 按主键取行（参数绑定），再校验归属：他人的行与不存在的 id 一律 404（不泄露存在性）
+    row = await session.get(CreativeRoute, creative_id)
+    if row is None or row.user_id != user.id:
+        raise HTTPException(status_code=404, detail="路线不存在")
+    return row
+
+
 @router.get("/creative/{creative_id}")
 async def get_creative(creative_id: int, user: User = Depends(get_current_user),
                        session: AsyncSession = Depends(get_session)) -> dict:
-    # 归属过滤进 WHERE：他人的行与不存在的 id 一律 404（不泄露存在性）
-    stmt = select(CreativeRoute).where(CreativeRoute.id == creative_id,
-                                       CreativeRoute.user_id == user.id)
-    row = (await session.execute(stmt)).scalar_one_or_none()
-    if row is None:
-        raise HTTPException(status_code=404, detail="路线不存在")
+    row = await _owned_creative(session, creative_id, user)
     return creative_service.display_payload(row, row_id=row.id)
+
+
+@router.get("/creative/{creative_id}/gpx")
+async def download_creative_gpx(creative_id: int, user: User = Depends(get_current_user),
+                                session: AsyncSession = Depends(get_session)) -> Response:
+    """形状路线 GPX 下载（仅本人；与详情同口径的 404）。
+
+    坐标为落库的 WGS-84（不是展示用的 GCJ-02），按真实步行顺序输出：
+    接驳去程 → 环线 → 接驳回程。
+    """
+    row = await _owned_creative(session, creative_id, user)
+    try:
+        gpx_text, filename = creative_service.export_gpx(row)
+    except ValueError:
+        raise HTTPException(status_code=404, detail="该路线没有可导出的轨迹") from None
+    return Response(content=gpx_text, media_type=GPX_MEDIA_TYPE,
+                    headers=attachment_headers(filename))

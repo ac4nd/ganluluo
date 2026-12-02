@@ -662,6 +662,52 @@
         }
       }
     },
+    "/assistant/creative/{creative_id}/gpx": {
+      "get": {
+        "tags": [
+          "assistant"
+        ],
+        "summary": "Download Creative Gpx",
+        "description": "形状路线 GPX 下载（仅本人；与详情同口径的 404）。\n\n坐标为落库的 WGS-84（不是展示用的 GCJ-02），按真实步行顺序输出：\n接驳去程 → 环线 → 接驳回程。",
+        "operationId": "download_creative_gpx_assistant_creative__creative_id__gpx_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "creative_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Creative Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/assistant/memory": {
       "get": {
         "tags": [
@@ -1681,6 +1727,47 @@
                 "schema": {
                   "$ref": "#/components/schemas/RouteDetailOut"
                 }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/routes/{route_id}/gpx": {
+      "get": {
+        "tags": [
+          "routes"
+        ],
+        "summary": "Download Route Gpx",
+        "description": "路线库 GPX 下载（WGS-84）。可见性与详情一致：按 id 看得到就能导出。\n\n已发布路线优先原样返回上传的原始文件（POST /tracks 落盘的那份，含用户自己的\n时间戳）；草稿、或文件丢失/损坏时，回退到库内简化点 route.track_points\n（POST /routes/{id}/track 只落简化点、不落文件）。两处都没有可用轨迹点 → 404。",
+        "operationId": "download_route_gpx_routes__route_id__gpx_get",
+        "parameters": [
+          {
+            "name": "route_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Route Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
               }
             }
           },
