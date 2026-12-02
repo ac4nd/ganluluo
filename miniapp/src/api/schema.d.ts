@@ -226,6 +226,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/assistant/creative": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create Creative */
+        post: operations["create_creative_assistant_creative_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/assistant/creative/{creative_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Creative */
+        get: operations["get_creative_assistant_creative__creative_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/assistant/memory": {
         parameters: {
             query?: never;
@@ -690,6 +724,33 @@ export interface components {
             session_id?: string | null;
             /** Message */
             message: string;
+            location?: components["schemas"]["LocationIn"] | null;
+        };
+        /** CreativeIn */
+        CreativeIn: {
+            /** Shape */
+            shape: string;
+            /** Origin Lat */
+            origin_lat: number;
+            /** Origin Lon */
+            origin_lon: number;
+            /**
+             * Radius Km
+             * @default 0.6
+             */
+            radius_km: number;
+            /**
+             * Start Mode
+             * @default center
+             * @enum {string}
+             */
+            start_mode: "center" | "edge";
+            /**
+             * Coords
+             * @default wgs84
+             * @enum {string}
+             */
+            coords: "wgs84" | "gcj02";
         };
         /** DraftRouteOut */
         DraftRouteOut: {
@@ -734,6 +795,28 @@ export interface components {
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /**
+         * LocationIn
+         * @description 随消息携带的位置（M9 creative）：客户端坐标 + 可选地名。
+         *
+         *     coords 标明客户端坐标系：引擎与存储一律 WGS-84，gcj02 入参在 apply_origin
+         *     处先行反偏移（腾讯/高德系底图定位默认 GCJ-02）。
+         *     纬度上限 85°：本地米制坐标系在极地附近不可用，越界即 422（而不是被误报成服务不可用）。
+         */
+        LocationIn: {
+            /** Lat */
+            lat: number;
+            /** Lon */
+            lon: number;
+            /**
+             * Coords
+             * @default wgs84
+             * @enum {string}
+             */
+            coords: "wgs84" | "gcj02";
+            /** Name */
+            name?: string | null;
         };
         /** LoginIn */
         LoginIn: {
@@ -1514,6 +1597,72 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UsageOut"];
+                };
+            };
+        };
+    };
+    create_creative_assistant_creative_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreativeIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_creative_assistant_creative__creative_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                creative_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

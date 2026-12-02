@@ -18,14 +18,29 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Input, Text, View } from '@tarojs/components'
 import Taro, { useDidHide, useDidShow } from '@tarojs/taro'
 
-import { chat, generatePlan, quota, type UsageOut } from '@/api/assistant'
+import {
+  asCreative,
+  asCreativeActions,
+  chat,
+  creativeErrorMessage,
+  generatePlan,
+  locationActionRequest,
+  quota,
+  type ChatIn,
+  type CreativeAction,
+  type CreativePayload,
+  type LocationIn,
+  type UsageOut,
+} from '@/api/assistant'
 import { getTokenPair, HOME_PAGE, LOGIN_PAGE, type ApiError, type SseEvent, type SseHandle } from '@/api/client'
 import { requireAuth } from '@/api/guard'
 import { SPORTS } from '@/api/profile'
+import { CreativeMap } from '@/components/creative-map'
 import './index.scss'
 
 const TRIPS_PAGE = '/pages/trips/index'
 const DETAIL_PAGE = '/pages/route-detail/index'
+const CREATIVE_PAGE = '/pages/creative/index'
 const PROFILE_PAGE = '/pages/profile/index'
 
 /** 配额环三级色阈值（对齐原型：≥60 warn 琥珀 / ≥85 danger 红） */
@@ -66,10 +81,22 @@ interface SourceItem {
 type Msg =
   | { kind: 'user'; id: number; text: string }
   | { kind: 'ai'; id: number; text: string; streaming: boolean }
-  | { kind: 'clarify'; id: number; question: string; options: string[]; answered: boolean }
+  | {
+      kind: 'clarify'
+      id: number
+      question: string
+      options: string[]
+      /* M9 creative：clarify 事件可携带 actions 动作 chip（定位/地图选点） */
+      actions: CreativeAction[]
+      answered: boolean
+    }
   | { kind: 'cards'; id: number; items: MiniCard[] }
   | { kind: 'sources'; id: number; items: SourceItem[]; open: boolean }
   | { kind: 'quota'; id: number; tier: string; used: number; limit: number; resetAt: string }
+  /* M9 creative：形状路线卡（creative 事件 payload 已过 asCreative 窄型） */
+  | { kind: 'creative'; id: number; payload: CreativePayload }
+  /* creative_error 事件（引擎不可用/质量不达标等）：琥珀警示气泡，非发送失败的红 err */
+  | { kind: 'creative_err'; id: number; text: string }
   | { kind: 'error'; id: number; text: string }
 
 const GREETING =
@@ -231,6 +258,7 @@ export default function Chat() {
               id: nid(),
               question: String(d.question ?? ''),
               options: Array.isArray(d.options) ? d.options.map(String) : [],
+              actions: asCreativeActions(d.actions),
               answered: false,
             },
           ])
@@ -245,6 +273,22 @@ export default function Chat() {
             ...markAiDone(prev),
             { kind: 'sources', id: nid(), items: asSources(data), open: false },
           ])
+          break
+        }
+        /* M9 creative：形状路线生成结果（payload 坐标 GCJ-02，卡片含 Map 预览） */
+        case 'creative': {
+          const payload = asCreative(data)
+          if (!payload) {
+            console.warn('[chat] creative 事件数据非法，已忽略:', data)
+            break
+          }
+          setMsgs((prev) => [...markAiDone(prev), { kind: 'creative', id: nid(), payload }])
+          break
+        }
+        case 'creative_error': {
+          // message 非字符串（后端 loose dict）→ creativeErrorMessage 通用文案兜底
+          const text = creativeErrorMessage(data)
+          setMsgs((prev) => [...markAiDone(prev), { kind: 'creative_err', id: nid(), text }])
           break
         }
         case 'quota_exceeded': {
@@ -277,9 +321,9 @@ export default function Chat() {
     [refreshQuota],
   )
 
-  /* ---------- 发送 ---------- */
+  /* ---------- 发送（M9 creative：可选携带 location，随 ChatIn.location 回传后端） ---------- */
   const send = useCallback(
-    (raw: string): void => {
+    (raw: string, location?: LocationIn, display?: string): void => {
       const text = raw.trim()
       if (!text || streaming) return
       // M8 Task 4：页级防御（游客深链直入时入口已被 FAB/tab requireAuth 拦下，
@@ -287,12 +331,16 @@ export default function Chat() {
       if (!requireAuth()) return
       setInput('')
       setPlanErr('')
-      setMsgs((prev) => [...markAiDone(prev), { kind: 'user', id: nid(), text }])
+      // display：气泡展示文案（位置动作的地名只展示不发送——后端会解析消息文本）
+      const shown = display?.trim() || text
+      setMsgs((prev) => [...markAiDone(prev), { kind: 'user', id: nid(), text: shown }])
       setStreaming(true)
+      const body: ChatIn = { session_id: sessionRef.current, message: text }
+      if (location) body.location = location
       try {
         handleRef.current?.abort()
         handleRef.current = chat(
-          { session_id: sessionRef.current, message: text },
+          body,
           onEvent,
           {
             onError: (err: ApiError) => {
@@ -333,6 +381,49 @@ export default function Chat() {
       prev.map((m) => (m.kind === 'clarify' && m.id === msgId ? { ...m, answered: true } : m)),
     )
     send(option)
+  }
+
+  /** clarify 动作 chip（M9 creative）：先取定位/选点，成功拿到坐标才标记已答并发送 */
+  const markClarifyAnswered = (msgId: number): void => {
+    setMsgs((prev) =>
+      prev.map((m) => (m.kind === 'clarify' && m.id === msgId ? { ...m, answered: true } : m)),
+    )
+  }
+
+  const answerAction = (msgId: number, action: CreativeAction): void => {
+    if (action.type === 'current_location') {
+      // wgs84 定位：Taro.getLocation 原样回传，后端按 coords:'wgs84' 处理
+      void Taro.getLocation({ type: 'wgs84' })
+        .then((res) => {
+          const req = locationActionRequest('current_location', res)
+          if (!req) {
+            void Taro.showToast({ title: '定位结果无效，请重试', icon: 'none' })
+            return
+          }
+          markClarifyAnswered(msgId)
+          send(req.message, req.location, req.display)
+        })
+        .catch(() => {
+          void Taro.showToast({ title: '定位失败，请检查位置权限', icon: 'none' })
+        })
+      return
+    }
+    if (action.type === 'pick_location') {
+      // 地图选点：chooseLocation 返回 GCJ-02（腾讯系底图），coords:'gcj02' 由后端反偏移
+      void Taro.chooseLocation({})
+        .then((res) => {
+          const req = locationActionRequest('pick_location', res)
+          if (!req) {
+            void Taro.showToast({ title: '所选位置无效，请重试', icon: 'none' })
+            return
+          }
+          markClarifyAnswered(msgId)
+          send(req.message, req.location, req.display)
+        })
+        .catch(() => {
+          void Taro.showToast({ title: '未选择位置', icon: 'none' })
+        })
+    }
   }
 
   const toggleSources = (msgId: number): void => {
@@ -494,6 +585,55 @@ export default function Chat() {
             </View>
           </View>
         )
+      case 'creative':
+        return (
+          <View key={m.id} className="creative-card">
+            <View className="creative-head">
+              <Text className="creative-title">{m.payload.shape_label}</Text>
+              <Text className="creative-km">约 {fmtNum(m.payload.loop_km)} km</Text>
+            </View>
+            <View className="creative-sub">
+              相似度 {Math.round(m.payload.similarity * 100)}%
+              {typeof m.payload.fit_ratio === 'number'
+                ? ` · 贴合率 ${Math.round(m.payload.fit_ratio * 100)}%`
+                : ''}
+            </View>
+            <View className="creative-map-box">
+              <CreativeMap payload={m.payload} height={300} />
+            </View>
+            <View className="creative-badges">
+              {m.payload.has_climb ? <View className="creative-badge climb">⛰ 含攀爬路段</View> : null}
+              {m.payload.connector_km > 0 ? (
+                <View className="creative-badge conn">⚠ 有直线连接段</View>
+              ) : null}
+            </View>
+            {m.payload.warnings.length > 0 ? (
+              <View className="creative-warns">
+                {m.payload.warnings.map((w, i) => (
+                  <View key={i} className="creative-warn">
+                    {w}
+                  </View>
+                ))}
+              </View>
+            ) : null}
+            <View
+              className="creative-open"
+              onClick={() => {
+                void Taro.navigateTo({ url: `${CREATIVE_PAGE}?id=${m.payload.id}` }).catch(
+                  () => undefined,
+                )
+              }}
+            >
+              查看详情 →
+            </View>
+          </View>
+        )
+      case 'creative_err':
+        return (
+          <View key={m.id} className="row ai">
+            <View className="creative-err">⚠️ {m.text}</View>
+          </View>
+        )
       case 'error':
         return (
           <View key={m.id} className="row ai">
@@ -505,7 +645,7 @@ export default function Chat() {
     }
   }
 
-  // clarify 事件的问题与选项合渲染：问题气泡 + chips 同组
+  // clarify 事件的问题与选项合渲染：问题气泡 + chips 同组（M9 creative 追加动作 chips）
   const renderList = (): JSX.Element[] => {
     const out: JSX.Element[] = []
     for (const m of msgs) {
@@ -526,6 +666,25 @@ export default function Chat() {
             ))}
           </View>,
         )
+        // 位置动作 chips（current_location / pick_location）：同款 chip 形态，
+        // 点选先执行定位/选点，成功后才作为已答并发送（chat-loc- 前缀类名全仓唯一）
+        if (m.actions.length > 0) {
+          out.push(
+            <View key={`acts-${m.id}`} className="chip-row chat-loc-row">
+              {m.actions.map((a) => (
+                <View
+                  key={a.type}
+                  className={`chip opt chat-loc-chip${m.answered ? ' off' : ''}`}
+                  onClick={() => {
+                    if (!m.answered && !streaming) answerAction(m.id, a)
+                  }}
+                >
+                  📍 {a.label}
+                </View>
+              ))}
+            </View>,
+          )
+        }
       }
     }
     return out
