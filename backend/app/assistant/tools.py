@@ -52,6 +52,26 @@ TOOL_SPECS: list[ToolSpec] = [
 TOOL_REGISTRY: dict[str, ToolSpec] = {spec.name: spec for spec in TOOL_SPECS}
 
 
+def route_card(route: Route, match: int | None) -> dict:
+    """路线卡字段映射（前端 cards 渲染器的契约形状）。
+
+    search_routes_for 与 creative_service.route_cards 共用；match 为 None 时
+    前端隐藏匹配度徽标（chat 页 match: number | null 契约）。
+    """
+    return {
+        "id": route.id,
+        "name": route.name,
+        "region": route.region,
+        "sport": route.sport,
+        "difficulty": route.difficulty,
+        "distance_km": route.distance_km,
+        "climb_m": route.climb_m,
+        "duration_h": route.duration_h,
+        "clarity": route.clarity,
+        "match": match,
+    }
+
+
 async def search_routes_for(
     session: AsyncSession,
     user: User,
@@ -77,23 +97,7 @@ async def search_routes_for(
         match = match_service.match_score(
             {"sports": profile.sports, "fitness": profile.fitness}, r, gear_keys
         )
-        scored.append(
-            (
-                match,
-                {
-                    "id": r.id,
-                    "name": r.name,
-                    "region": r.region,
-                    "sport": r.sport,
-                    "difficulty": r.difficulty,
-                    "distance_km": r.distance_km,
-                    "climb_m": r.climb_m,
-                    "duration_h": r.duration_h,
-                    "clarity": r.clarity,
-                    "match": match,
-                },
-            )
-        )
+        scored.append((match, route_card(r, match)))
     scored.sort(key=lambda t: t[0], reverse=True)
     return [card for _, card in scored]
 

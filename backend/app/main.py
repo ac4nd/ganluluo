@@ -19,6 +19,7 @@ def rate_limit_exceeded_handler(request: Request, exc: Exception) -> Response:
     return _rate_limit_exceeded_handler(request, exc)
 
 from app.api.routes.ops import router as ops_router
+from app.assistant.creative_router import router as creative_router
 from app.assistant.memory_router import router as memory_router
 from app.assistant.plan_router import router as plan_router
 from app.assistant.router import router as assistant_router
@@ -45,6 +46,7 @@ def create_app() -> FastAPI:
     app.include_router(ops_router, prefix="/ops", tags=["ops"])
     app.include_router(admin_router, prefix="/admin", tags=["admin"])
     app.include_router(assistant_router, prefix="/assistant", tags=["assistant"])
+    app.include_router(creative_router, prefix="/assistant", tags=["assistant"])
     app.include_router(memory_router, prefix="/assistant", tags=["assistant"])
     app.include_router(plan_router, prefix="/assistant", tags=["assistant"])
     app.include_router(trips_router, prefix="/trips", tags=["trips"])

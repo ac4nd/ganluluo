@@ -1,4 +1,9 @@
-"""助手 SSE 端点：POST /assistant/chat（流式事件）、GET /assistant/sessions 与 /quota。"""
+"""助手 SSE 端点：POST /assistant/chat（流式事件）、GET /assistant/sessions 与 /quota。
+
+事件协议：{"type": "session"|"token"|"clarify"|"cards"|"sources"|"creative"|
+"creative_error"|"quota_exceeded"|"done", "data": ...}（creative/creative_error
+由 creative 流产出，见 orchestrator）。
+"""
 import json
 from collections.abc import AsyncIterator
 
@@ -10,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import get_current_user
 from app.assistant import orchestrator as assistant_service
 from app.assistant import session_store as session_service
+from app.assistant.clarify_schemas import LocationIn
 from app.assistant.llm import Provider, get_provider
 from app.core.db import get_session
 from app.core.rate_limit import limiter, user_key
@@ -23,6 +29,8 @@ router = APIRouter()
 class ChatIn(BaseModel):
     session_id: str | None = None
     message: str = Field(min_length=1, max_length=2000)
+    # creative 流的随消息位置（坐标系见 LocationIn.coords；None = 未携带）
+    location: LocationIn | None = None
 
 
 def assistant_provider() -> Provider:
@@ -59,7 +67,8 @@ async def chat(request: Request, body: ChatIn, user: User = Depends(get_current_
         else:
             sess = existing
         async for event in assistant_service.run_chat(session, user, sess, body.message,
-                                                      provider, quota=quota):
+                                                      provider, quota=quota,
+                                                      location=body.location):
             yield _sse(event)
 
     return StreamingResponse(gen(), media_type="text/event-stream")

@@ -6,3 +6,6 @@ static/videos/
 
 # 路线轨迹封面 PNG（scripts/gen_covers.py 确定性生成产物，不入库）
 static/covers/
+
+# Overpass 路网磁盘缓存（load_network / scripts/fetch_roadnet.py 产物，不入库）
+cache/roadnet/

@@ -569,6 +569,99 @@
         ]
       }
     },
+    "/assistant/creative": {
+      "post": {
+        "tags": [
+          "assistant"
+        ],
+        "summary": "Create Creative",
+        "operationId": "create_creative_assistant_creative_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreativeIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/assistant/creative/{creative_id}": {
+      "get": {
+        "tags": [
+          "assistant"
+        ],
+        "summary": "Get Creative",
+        "operationId": "get_creative_assistant_creative__creative_id__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "creative_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Creative Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Get Creative Assistant Creative  Creative Id  Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/assistant/memory": {
       "get": {
         "tags": [
@@ -2014,6 +2107,16 @@
             "maxLength": 2000,
             "minLength": 1,
             "title": "Message"
+          },
+          "location": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LocationIn"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -2021,6 +2124,58 @@
           "message"
         ],
         "title": "ChatIn"
+      },
+      "CreativeIn": {
+        "properties": {
+          "shape": {
+            "type": "string",
+            "title": "Shape"
+          },
+          "origin_lat": {
+            "type": "number",
+            "maximum": 85.0,
+            "minimum": -85.0,
+            "title": "Origin Lat"
+          },
+          "origin_lon": {
+            "type": "number",
+            "maximum": 180.0,
+            "minimum": -180.0,
+            "title": "Origin Lon"
+          },
+          "radius_km": {
+            "type": "number",
+            "maximum": 3.0,
+            "minimum": 0.2,
+            "title": "Radius Km",
+            "default": 0.6
+          },
+          "start_mode": {
+            "type": "string",
+            "enum": [
+              "center",
+              "edge"
+            ],
+            "title": "Start Mode",
+            "default": "center"
+          },
+          "coords": {
+            "type": "string",
+            "enum": [
+              "wgs84",
+              "gcj02"
+            ],
+            "title": "Coords",
+            "default": "wgs84"
+          }
+        },
+        "type": "object",
+        "required": [
+          "shape",
+          "origin_lat",
+          "origin_lon"
+        ],
+        "title": "CreativeIn"
       },
       "DraftRouteOut": {
         "properties": {
@@ -2158,6 +2313,50 @@
         },
         "type": "object",
         "title": "HTTPValidationError"
+      },
+      "LocationIn": {
+        "properties": {
+          "lat": {
+            "type": "number",
+            "maximum": 85.0,
+            "minimum": -85.0,
+            "title": "Lat"
+          },
+          "lon": {
+            "type": "number",
+            "maximum": 180.0,
+            "minimum": -180.0,
+            "title": "Lon"
+          },
+          "coords": {
+            "type": "string",
+            "enum": [
+              "wgs84",
+              "gcj02"
+            ],
+            "title": "Coords",
+            "default": "wgs84"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 60
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "type": "object",
+        "required": [
+          "lat",
+          "lon"
+        ],
+        "title": "LocationIn",
+        "description": "随消息携带的位置（M9 creative）：客户端坐标 + 可选地名。\n\ncoords 标明客户端坐标系：引擎与存储一律 WGS-84，gcj02 入参在 apply_origin\n处先行反偏移（腾讯/高德系底图定位默认 GCJ-02）。\n纬度上限 85°：本地米制坐标系在极地附近不可用，越界即 422（而不是被误报成服务不可用）。"
       },
       "LoginIn": {
         "properties": {

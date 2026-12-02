@@ -1,5 +1,6 @@
 from app.models.assistant import AssistantMessage, AssistantSession, UserMemory
 from app.models.base import Base
+from app.models.creative import CreativeRoute
 from app.models.gear import GearModel, UserGear
 from app.models.kb import KbChunk, KbDoc
 from app.models.media import MediaItem
@@ -15,6 +16,7 @@ __all__ = [
     "AssistantMessage",
     "AssistantSession",
     "Base",
+    "CreativeRoute",
     "GearModel",
     "KbChunk",
     "KbDoc",

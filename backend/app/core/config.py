@@ -26,6 +26,21 @@ class Settings(BaseSettings):
     # 未配置时 dev 降级确定性 mock（openid=wxmock_+sha256(code)[:24]），prod 拒绝 503
     wechat_appid: str = ""
     wechat_secret: str = ""
+    # Overpass 路网抓取（M9 形状路线）：逗号分隔镜像列表，顺序即 failover 顺序
+    # （实测 mail.ru 直连最稳放最前）；UA 需可识别（通用 UA 被主站 406 拒绝）
+    overpass_urls: str = ("https://maps.mail.ru/osm/tools/overpass/api/interpreter,"
+                          "https://overpass-api.de/api/interpreter")
+    overpass_user_agent: str = "ganluluo-roadnet/0.1"
+    overpass_contact: str = ""
+    # 实测：经系统代理访问 Overpass 会把可用镜像拖到 504，默认直连不走系统代理
+    overpass_trust_env: bool = False
+    # Overpass 路网磁盘缓存目录（cache/roadnet/ 已入 .gitignore）
+    roadnet_cache_dir: str = "./cache/roadnet"
+
+    @property
+    def overpass_base_urls(self) -> list[str]:
+        """逗号分隔的镜像配置 → 去空白去空项的镜像列表。"""
+        return [url.strip() for url in self.overpass_urls.split(",") if url.strip()]
 
 
 @lru_cache
