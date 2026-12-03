@@ -1,8 +1,11 @@
+import io
+import re
+import zipfile
 from datetime import UTC, datetime, timedelta
 
 import gpxpy
 import pytest
-from sqlalchemy import select, update
+from sqlalchemy import update
 
 from app.domains.sports import track_store
 from app.models.route import Route
@@ -11,6 +14,7 @@ from app.seeds.seed_routes import seed_routes
 
 from .test_auth_login import register_and_login
 from .test_track_service import GPX
+from .test_tracks_api import KML, kmz
 
 
 async def test_list_with_filters(client, db):
@@ -241,13 +245,16 @@ def tmp_tracks_dir(tmp_path, monkeypatch):
     return d
 
 
-async def _upload_track(client, name: str, email: str) -> int:
+async def _upload_track(client, name: str, email: str, *, filename: str = "a.gpx",
+                        content: bytes | None = None) -> int:
     """走真实的 POST /tracks 管线：落原始文件 + route/route_tracks 两行，返回 route_id。"""
     tokens = await register_and_login(client, email=email)
     h = {"Authorization": f"Bearer {tokens['access_token']}"}
-    r = await client.post("/tracks", headers=h,
-                          files={"file": ("a.gpx", GPX.encode("utf-8"), "application/gpx+xml")},
-                          data={"name": name, "region": "云南", "sport": "hiking"})
+    r = await client.post(
+        "/tracks", headers=h,
+        files={"file": (filename, GPX.encode("utf-8") if content is None else content,
+                        "application/octet-stream")},
+        data={"name": name, "region": "云南", "sport": "hiking"})
     assert r.status_code == 201
     return int(r.json()["route_id"])
 
@@ -322,7 +329,7 @@ async def test_export_gpx_404_without_track_or_route(client, db, tmp_tracks_dir)
     r = await client.get("/routes/999/gpx")
     assert r.status_code == 404
     assert r.json()["detail"] == "路线不存在"
-    assert (await db.execute(select(RouteTrack))).scalars().all() == []  # 导出不写库
+    assert await db.get(RouteTrack, 1) is None  # 导出不写库
 
 
 async def test_export_gpx_without_elevation(client, db, tmp_tracks_dir):
@@ -342,3 +349,84 @@ async def test_export_gpx_without_elevation(client, db, tmp_tracks_dir):
     pts = gpxpy.parse(r.text).tracks[0].segments[0].points
     assert [(p.latitude, p.longitude, p.elevation) for p in pts] == [
         (30.0, 119.0, None), (30.01, 119.01, None)]
+
+
+# ---------- KML / KMZ：导入按内容识别格式；导出三种格式 ----------
+# 接口层只对 KML 文本做结构断言；KML 文档本身的合法性（可解析、坐标顺序、多段结构）
+# 在 test_track_format.py 里用解析器完整验证过。
+
+
+def assert_kml_document(text: str, name: str) -> list[str]:
+    """KML 文本的结构断言：声明 + 命名空间 + 名称 + 一条坐标串；返回坐标 token 列表。"""
+    assert text.startswith('<?xml version="1.0" encoding="UTF-8"?>')
+    assert '<kml xmlns="http://www.opengis.net/kml/2.2">' in text
+    assert f"<name>{name}</name>" in text
+    match = re.search(r"<coordinates>([^<]*)</coordinates>", text)
+    assert match is not None, "KML 缺少 <coordinates>"
+    return match.group(1).split()
+
+
+async def test_track_endpoint_accepts_kml_and_kmz(client, db):
+    """POST /routes/{id}/track：请求体按内容识别格式；只落简化点，不落原文件行。"""
+    await seed_routes(db)
+    text = {"Content-Type": "text/plain"}
+    r = await client.post("/routes/1/track", content=KML.encode(), headers=text)
+    assert r.status_code == 200
+    assert r.json()["points"] == 3 and r.json()["climb_m"] == 200
+    r = await client.post("/routes/2/track", content=kmz(),
+                          headers={"Content-Type": "application/octet-stream"})
+    assert r.status_code == 200 and r.json()["points"] == 3
+    assert await db.get(RouteTrack, 1) is None  # 这个端点不落原文件
+    # GPX 必须是 UTF-8 文本（不再按替换字符硬解）
+    r = await client.post("/routes/1/track", content=b"\xff\xfe<gpx/>", headers=text)
+    assert r.status_code == 422
+    assert r.json()["detail"] == "文件必须是 UTF-8 编码的文本"
+
+
+async def test_export_kml_and_kmz_generated_from_track_points(client, db, tmp_tracks_dir):
+    """路线库 KML / KMZ 下载：由简化点生成，坐标 lon,lat[,ele]；404 口径同 GPX。"""
+    await seed_routes(db)
+    await client.post("/routes/1/track", content=GPX.encode(),
+                      headers={"Content-Type": "text/plain"})
+    name = "雨崩徒步（神瀑+冰湖精华线）"
+
+    r = await client.get("/routes/1/kml")
+    assert r.status_code == 200
+    assert r.headers["content-type"] == "application/vnd.google-earth.kml+xml"
+    assert "filename*=UTF-8''" in r.headers["content-disposition"]
+    coords = assert_kml_document(r.text, name)
+    assert coords[0].startswith("118.820000,30.120000,")  # 经度在前
+    gpx_text = (await client.get("/routes/1/gpx")).text
+    assert len(coords) == len(gpxpy.parse(gpx_text).tracks[0].segments[0].points)  # 同一组简化点
+
+    r = await client.get("/routes/1/kmz")
+    assert r.status_code == 200
+    assert r.headers["content-type"] == "application/vnd.google-earth.kmz"
+    assert "filename*=UTF-8''" in r.headers["content-disposition"]
+    with zipfile.ZipFile(io.BytesIO(r.content)) as archive:
+        assert archive.namelist() == ["doc.kml"]
+        assert_kml_document(archive.read("doc.kml").decode("utf-8"), name)
+
+    # 没有轨迹 / 不存在：与 GPX 同口径
+    r = await client.get("/routes/2/kml")
+    assert r.status_code == 404
+    assert r.json()["detail"] == "该路线没有可导出的轨迹"
+    r = await client.get("/routes/999/kmz")
+    assert r.status_code == 404
+    assert r.json()["detail"] == "路线不存在"
+
+
+async def test_export_returns_original_only_for_the_same_format(client, db, tmp_tracks_dir):
+    """上传的是 KML：下载 KML 原样返回；下载 GPX / KMZ 由简化点生成（格式不同，不能拿原文件冒充）。"""
+    rid = await _upload_track(client, "KML原线", "kml-dl@b.com", filename="a.kml", content=KML.encode())
+    await _publish(db, rid)
+    r = await client.get(f"/routes/{rid}/kml")
+    assert r.status_code == 200 and r.text == KML
+    r = await client.get(f"/routes/{rid}/gpx")
+    assert r.status_code == 200 and r.text != KML
+    assert gpxpy.parse(r.text).tracks[0].name == "KML原线"
+    r = await client.get(f"/routes/{rid}/kmz")
+    assert r.status_code == 200
+    with zipfile.ZipFile(io.BytesIO(r.content)) as archive:
+        assert archive.namelist() == ["doc.kml"]
+        assert_kml_document(archive.read("doc.kml").decode("utf-8"), "KML原线")

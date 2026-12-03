@@ -167,14 +167,20 @@
 - 路网缓存只缓存 OSM ways，库内轨迹每次并入（随上传增长）
 - Overpass 公共实例不稳（本机实测主站满载/镜像不通），默认镜像顺序取本机实测可用的 mail.ru 在前；生产应自建（defer）
 
-## 追加：GPX 导出（2026-12-03）
+## 追加：轨迹导出 / 导入（GPX / KML / KMZ，2026-12-03）
 
-导入两步路、手表等工具用；后端两个下载接口 + 小程序两个页面入口（KML/KMZ 未做）。共用纯函数 `app/domains/sports/gpx_export.py`（`build_gpx` / `attachment_headers` / `segment_from_track_points`），坐标一律 WGS-84（GPX 标准，不用 GCJ-02 展示值）。
+导入两步路、手表、Google Earth 等工具用；后端下载接口 + 上传接口 + 小程序两个页面的导出入口。
 
-- `GET /assistant/creative/{id}/gpx`（仅本人，他人与不存在一律 404）：按真实步行顺序输出 接驳去程 → 环线各段 → 接驳回程（展示载荷里接驳是去程+回程合写并排在环线之前，只为画图）；文件名 `{形状}路线.gpx`，描述里带相似度/贴合率/里程与全部告警（直线连接不可通行、攀爬）。真实路网验证：福田 CBD 爱心 18 段，段间首尾相接、起终点重合，文件内 9.223 km vs 落库 9.213 km
-- `GET /routes/{id}/gpx`（可见性与详情一致，按 id 看得到即可导出）：**已发布**路线优先原样返回上传的原始文件（`POST /tracks` 落盘的那份）；草稿不外发原始文件（可能带作者/时间戳等元数据，而按 id 访问是公开的），与"文件丢失/损坏"一样回退到库内简化点 `track_points`（`POST /routes/{id}/track` 只落简化点不落文件）；都没有可用点 → 404「该路线没有可导出的轨迹」
-- 响应：`Content-Type: application/gpx+xml`；`Content-Disposition: attachment; filename="<ASCII 兜底>.gpx"; filename*=UTF-8''<百分号编码>`（路线名去控制字符/引号，防头部注入）
-- 小程序入口（`miniapp/src/api/gpx.ts` + 形状轨迹详情页底部操作条「导出 / 下载 GPX」+ 路线详情页「轨迹」tab 有轨迹时的同名按钮）：不走 `request()`（返回文件），但沿用同一套约定——`assertApiOrigin` 同源校验、带 Authorization、401 走 `refreshAuth()` 单飞刷新后重试一次（重试带新 token）、非 2xx 归一化 `ApiError`。文件名由页面按路线名本地生成（`gpxFileName`，响应头跨域不可读不依赖它）
-  - weapp：`Taro.downloadFile` → 临时文件 → `Taro.shareFileMessage` 发送到微信聊天（小程序不能把文件存进手机公共目录，发到「文件传输助手」再在电脑 / 其他 App 打开是唯一通用出口；基础库 ≥ 2.16.1，过低时 `canIUse` 先于下载失败；**公众平台需把 API 域名加入 downloadFile 合法域名**）。用户取消发送不算错误。按钮文案「导出 GPX」+ 一行去向说明
-  - H5：`fetch` + Authorization → Blob → `<a download>` 触发浏览器下载。按钮文案「下载 GPX」
-  - 提示口径在 `exportGpxWithFeedback`：成功 toast（「已发送到聊天」/「已开始下载」），失败 `showModal` 展示完整文案；busy 态由按钮自维护「正在导出…」，不用遮罩式 loading（weapp 下载后紧接着弹系统选人界面，遮罩会盖在上面）
+- 纯函数：`app/domains/sports/gpx_export.py`（`build_gpx` / `attachment_headers` / `segment_from_track_points` / `clean_points`）、`app/domains/sports/track_format.py`（格式探测 `detect_track_format`、KML/KMZ 解析、`build_kml` / `build_kmz`、导出分发 `build_track_file` + `TRACK_FORMATS`）。坐标一律 WGS-84（不用 GCJ-02 展示值）；点清洗口径统一：位置非法才丢点，海拔非法置空
+- **下载**：`GET /assistant/creative/{id}/{gpx|kml|kmz}`（仅本人，他人与不存在一律 404）、`GET /routes/{id}/{gpx|kml|kmz}`（可见性与详情一致，按 id 看得到即可导出）
+  - 形状路线按真实步行顺序输出 接驳去程 → 环线各段 → 接驳回程（展示载荷里接驳是去程+回程合写并排在环线之前，只为画图）；文件名 `{形状}路线.{格式}`，描述里带相似度/贴合率/里程与全部告警（直线连接不可通行、攀爬）。真实路网验证：福田 CBD 爱心 18 段，段间首尾相接、起终点重合，文件内 9.223 km vs 落库 9.213 km
+  - 路线库：**已发布**且原始文件就是所请求的格式时，原样返回上传的那份（`POST /tracks` 落盘的 `tracks/{uuid}.{gpx|kml|kmz}`）；草稿不外发原始文件（可能带作者/时间戳等元数据，而按 id 访问是公开的），与"格式不同 / 文件丢失 / 损坏"一样回退到库内简化点 `track_points`（`POST /routes/{id}/track` 只落简化点不落文件）；都没有可用点 → 404「该路线没有可导出的轨迹」
+  - KML 2.2：一个 Placemark，1 段 `<LineString>`、多段 `<MultiGeometry>`；坐标 `lon,lat[,ele]`（经度在前）；KMZ = 仅含 `doc.kml` 的 zip。媒体类型 `application/gpx+xml` / `application/vnd.google-earth.kml+xml` / `application/vnd.google-earth.kmz`；`Content-Disposition: attachment; filename="<ASCII 兜底>.{ext}"; filename*=UTF-8''<百分号编码>`
+- **上传**：`POST /tracks`（multipart）与 `POST /routes/{id}/track`（请求体）都接受 GPX / KML / KMZ。后缀只做准入（`.txt` 等 → 422），解析按内容识别格式（后缀写错也能传）；`POST /tracks` 原样落盘上传的文件（`track_store.save_track(content, ext)`），统计与简化点入库逻辑三种格式共用
+  - KML 解析：按文档顺序收集 LineString / LinearRing（Polygon 只取外环）/ gx:Track 的坐标，Point（地标点）不算轨迹；按 BOM / XML 声明解码（中文工具常见声明 GB2312 实为 GBK → 升级 GB18030）
+  - 安全口径：解析前限大小（KML ≤16MB）并按文本字面量拒绝 DOCTYPE / ENTITY（没有 DTD 就没有实体可展开，外部实体也无从引入）；KMZ 只读 `.kml` 成员且不落盘，成员数 ≤50、单成员 ≤32MB、总解压 ≤64MB（zip 头声明的解压大小可伪造，按实际读取量卡），加密 / 损坏成员 → 422
+- 小程序入口（`miniapp/src/api/track-export.ts` + 形状轨迹详情页底部操作条「导出轨迹」+ 路线详情页「轨迹」tab 有轨迹时的同名按钮）：点按钮先弹 `showActionSheet` 选格式（GPX · 两步路 / 手表 / 运动 App、KML · Google Earth 等、KMZ · 压缩的 KML），取消不导出。不走 `request()`（返回文件），但沿用同一套约定——`assertApiOrigin` 同源校验、带 Authorization、401 走 `refreshAuth()` 单飞刷新后重试一次（重试带新 token）、非 2xx 归一化 `ApiError`。文件名由页面按路线名本地生成（`trackFileName`，响应头跨域不可读不依赖它）
+  - weapp：`Taro.downloadFile` → 临时文件 → `Taro.shareFileMessage` 发送到微信聊天（小程序不能把文件存进手机公共目录，发到「文件传输助手」再在电脑 / 其他 App 打开是唯一通用出口；基础库 ≥ 2.16.1，过低时 `canIUse` 先于下载失败；**公众平台需把 API 域名加入 downloadFile 合法域名**）。用户取消发送不算错误。按钮下方一行去向说明
+  - H5：`fetch` + Authorization → Blob → `<a download>` 触发浏览器下载（KMZ 是二进制，不经过文本解码）
+  - 提示口径在 `exportTrackWithFeedback`：成功 toast（「已发送到聊天」/「已开始下载」），失败 `showModal` 展示完整文案；busy 态由按钮自维护「正在导出…」，不用遮罩式 loading（weapp 下载后紧接着弹系统选人界面，遮罩会盖在上面）。H5 的格式选择面板是 Taro 默认的浅色样式（内联样式，未做深色覆盖）
+- 未做：小程序里的上传入口（weapp 只能从聊天记录选文件，需单独设计）

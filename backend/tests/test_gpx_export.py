@@ -153,7 +153,7 @@ def test_export_gpx_uses_wgs84_result_and_describes_route():
                                          radius_m=600.0, similarity=0.77, loop_km=8.3, access_km=0.1,
                                          total_km=8.4, connector_km=0.3, has_climb=True,
                                          warnings=[], result=result)
-    xml, filename = creative_service.export_gpx(row)
+    xml, filename = creative_service.export_track(row)
     assert filename == "爱心路线.gpx"
     gpx = gpxpy.parse(xml)
     track = gpx.tracks[0]

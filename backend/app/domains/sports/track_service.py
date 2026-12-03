@@ -11,6 +11,7 @@ from app.domains.sports.geo import (
     points_to_elevation_profile,
     total_climb_m,
 )
+from app.domains.sports.track_format import detect_track_format, parse_kml_points, parse_kmz_points
 from app.models.route import Route
 
 MAX_TRACK_POINTS = 500
@@ -35,8 +36,35 @@ def parse_gpx_points(gpx_text: str) -> list[tuple[float, float, float | None]]:
     return pts
 
 
-async def process_track(session: AsyncSession, route: Route, gpx_text: str) -> TrackSummary:
-    raw = parse_gpx_points(gpx_text)
+def decode_utf8(data: bytes) -> str:
+    """GPX 文本字节 → str（兼容 UTF-8 BOM）；不是 UTF-8 → ValueError。"""
+    try:
+        return data.decode("utf-8-sig")
+    except UnicodeDecodeError as exc:
+        raise ValueError("文件必须是 UTF-8 编码的文本") from exc
+
+
+def parse_track_points(data: str | bytes,
+                       fmt: str | None = None) -> list[tuple[float, float, float | None]]:
+    """上传的轨迹内容 → 点列（GPX / KML / KMZ 统一入口）。
+
+    str 输入视为 GPX 文本（兼容旧调用）；bytes 按 fmt 解析，fmt 缺省按内容探测。
+    解析失败一律抛 ValueError / GPXException（由接口映射为 422）。
+    """
+    if isinstance(data, str):
+        return parse_gpx_points(data)
+    fmt = fmt or detect_track_format(data)
+    if fmt == "gpx":
+        return parse_gpx_points(decode_utf8(data))
+    if fmt == "kml":
+        return parse_kml_points(data)
+    return parse_kmz_points(data)
+
+
+async def process_track(session: AsyncSession, route: Route, data: str | bytes,
+                        fmt: str | None = None) -> TrackSummary:
+    """解析轨迹（GPX 文本，或 GPX/KML/KMZ 字节）→ 简化点、里程、爬升、难度、清晰度写回路线。"""
+    raw = parse_track_points(data, fmt)
     if len(raw) < 2:
         raise ValueError("轨迹点不足")
     coords = [(lat, lon) for lat, lon, _ in raw]

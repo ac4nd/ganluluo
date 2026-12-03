@@ -65,11 +65,12 @@ async def get_route(session: AsyncSession, route_id: int) -> Route | None:
     return (await session.execute(select(Route).where(Route.id == route_id))).scalar_one_or_none()
 
 
-async def original_track_file(session: AsyncSession, route: Route) -> str | None:
-    """已发布路线上传时的原始 GPX 文件文本；其余一律 None。
+async def original_track_file(session: AsyncSession, route: Route, fmt: str) -> bytes | None:
+    """已发布路线上传时的原始文件字节；其余一律 None。
 
     原始文件可能带作者/时间戳等元数据，而按 id 访问是公开的：只在路线已发布
     （审核通过）时原样对外，草稿回退到库内简化点（与详情接口暴露的信息一致）。
+    只在原始文件就是所请求的格式时返回（上传的是 KML、下载 GPX → 由简化点生成）；
     没有 route_tracks 行，或文件丢失/损坏/key 非法 → None。
     """
     if route.status != "published":
@@ -77,10 +78,10 @@ async def original_track_file(session: AsyncSession, route: Route) -> str | None
     row = (await session.execute(
         select(RouteTrack).where(RouteTrack.route_id == route.id).order_by(RouteTrack.id)
     )).scalars().first()
-    if row is None:
+    if row is None or not row.gpx_object.endswith(f".{fmt}"):
         return None
     try:
-        return track_store.read_gpx(row.gpx_object)
+        return track_store.read_track_bytes(row.gpx_object)
     except (OSError, ValueError):
         return None
 

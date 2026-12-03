@@ -2,6 +2,9 @@
 
 引擎经 generate 打桩（不触网）；错误映射、参数校验、归属与鉴权逐项覆盖。
 """
+import io
+import zipfile
+
 import gpxpy
 import pytest
 import pytest_asyncio
@@ -247,3 +250,48 @@ async def test_get_creative_gpx_empty_result_404(api, db):
                          headers={"Authorization": f"Bearer {tokens['access_token']}"})
     assert r.status_code == 404
     assert r.json()["detail"] == "该路线没有可导出的轨迹"
+
+
+async def test_get_creative_kml_and_kmz_export(api, db):
+    """KML / KMZ 下载与 GPX 同口径：仅本人、落库的 WGS-84 原值、描述保留、同口径 404。"""
+    _app, client = api
+    tokens = await register_and_login(client, email="kml-own@b.com")
+    uid = await user_id_by_email(db, "kml-own@b.com")
+    result = canned_result("heart")
+    row = CreativeRoute(user_id=uid, shape="heart", origin_lat=CENTER[0], origin_lon=CENTER[1],
+                        radius_m=800.0, similarity=0.82, loop_km=4.2, access_km=0.3,
+                        total_km=4.5, connector_km=0.0, has_climb=False, warnings=[],
+                        result=result)
+    db.add(row)
+    await db.commit()
+    headers = {"Authorization": f"Bearer {tokens['access_token']}"}
+
+    r = await client.get(f"/assistant/creative/{row.id}/kml", headers=headers)
+    assert r.status_code == 200
+    assert r.headers["content-type"] == "application/vnd.google-earth.kml+xml"
+    assert ("filename*=UTF-8''%E7%88%B1%E5%BF%83%E8%B7%AF%E7%BA%BF.kml"
+            in r.headers["content-disposition"])
+    assert '<kml xmlns="http://www.opengis.net/kml/2.2">' in r.text
+    assert "<name>爱心路线</name>" in r.text and "相似度 82%" in r.text  # 描述保留
+    first = result["segments"][0]["points"][0]
+    # KML 坐标经度在前；是落库的 WGS-84 原值，不是展示用的 GCJ-02
+    assert f"{first[1]:.6f},{first[0]:.6f}" in r.text
+    gcj_lat = wgs84_to_gcj02(first[0], first[1])[0]
+    assert f"{gcj_lat:.6f}" not in r.text
+
+    r = await client.get(f"/assistant/creative/{row.id}/kmz", headers=headers)
+    assert r.status_code == 200
+    assert r.headers["content-type"] == "application/vnd.google-earth.kmz"
+    assert r.content[:2] == b"PK" and r.headers["content-disposition"].count(".kmz") == 2
+    with zipfile.ZipFile(io.BytesIO(r.content)) as archive:
+        assert archive.namelist() == ["doc.kml"]
+        assert "<name>爱心路线</name>" in archive.read("doc.kml").decode("utf-8")
+
+    # 他人的行与不存在的 id 一律 404；未登录 401
+    tokens_b = await register_and_login(client, email="kml-other@b.com")
+    r = await client.get(f"/assistant/creative/{row.id}/kml",
+                         headers={"Authorization": f"Bearer {tokens_b['access_token']}"})
+    assert r.status_code == 404
+    r = await client.get("/assistant/creative/999999/kmz", headers=headers)
+    assert r.status_code == 404
+    assert (await client.get(f"/assistant/creative/{row.id}/kml")).status_code == 401

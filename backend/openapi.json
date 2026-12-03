@@ -708,6 +708,98 @@
         }
       }
     },
+    "/assistant/creative/{creative_id}/kml": {
+      "get": {
+        "tags": [
+          "assistant"
+        ],
+        "summary": "Download Creative Kml",
+        "description": "形状路线 KML 下载（KML 2.2，坐标 lon,lat[,ele]）；归属与坐标口径同 GPX 下载。",
+        "operationId": "download_creative_kml_assistant_creative__creative_id__kml_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "creative_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Creative Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/assistant/creative/{creative_id}/kmz": {
+      "get": {
+        "tags": [
+          "assistant"
+        ],
+        "summary": "Download Creative Kmz",
+        "description": "形状路线 KMZ 下载（仅含 doc.kml 的 zip）；归属与坐标口径同 GPX 下载。",
+        "operationId": "download_creative_kmz_assistant_creative__creative_id__kmz_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "creative_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Creative Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/assistant/memory": {
       "get": {
         "tags": [
@@ -1749,8 +1841,90 @@
           "routes"
         ],
         "summary": "Download Route Gpx",
-        "description": "路线库 GPX 下载（WGS-84）。可见性与详情一致：按 id 看得到就能导出。\n\n已发布路线优先原样返回上传的原始文件（POST /tracks 落盘的那份，含用户自己的\n时间戳）；草稿、或文件丢失/损坏时，回退到库内简化点 route.track_points\n（POST /routes/{id}/track 只落简化点、不落文件）。两处都没有可用轨迹点 → 404。",
+        "description": "路线库 GPX 下载（WGS-84）。可见性与详情一致：按 id 看得到就能导出。\n\n已发布路线优先原样返回上传的原始文件（POST /tracks 落盘的那份，仅当它本身就是\n同一格式）；草稿、原始文件是别的格式、或文件丢失/损坏时，回退到库内简化点\ntrack_points（POST /routes/{id}/track 只落简化点、不落文件）。两处都没有可用\n轨迹点 → 404。",
         "operationId": "download_route_gpx_routes__route_id__gpx_get",
+        "parameters": [
+          {
+            "name": "route_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Route Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/routes/{route_id}/kml": {
+      "get": {
+        "tags": [
+          "routes"
+        ],
+        "summary": "Download Route Kml",
+        "description": "路线库 KML 下载（KML 2.2，坐标 lon,lat[,ele]）；可见性与回退口径同 GPX 下载。",
+        "operationId": "download_route_kml_routes__route_id__kml_get",
+        "parameters": [
+          {
+            "name": "route_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Route Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/routes/{route_id}/kmz": {
+      "get": {
+        "tags": [
+          "routes"
+        ],
+        "summary": "Download Route Kmz",
+        "description": "路线库 KMZ 下载（仅含 doc.kml 的 zip）；可见性与回退口径同 GPX 下载。",
+        "operationId": "download_route_kmz_routes__route_id__kmz_get",
         "parameters": [
           {
             "name": "route_id",
@@ -1790,6 +1964,7 @@
           "routes"
         ],
         "summary": "Upload Track",
+        "description": "给已有路线上传轨迹：请求体是 GPX / KML / KMZ 的原始字节（按内容识别格式）。\n\n只落简化点与统计，不落原文件（要保留原文件走 POST /tracks）。",
         "operationId": "upload_track_routes__route_id__track_post",
         "parameters": [
           {

@@ -1,8 +1,8 @@
 /**
- * GPX 导出（双端）：形状轨迹 / 路线库轨迹 → 本地文件，供两步路、手表等工具导入。
- * 后端返回文件而非 JSON（application/gpx+xml 附件，坐标 WGS-84）：
- * - GET /assistant/creative/{id}/gpx：仅本人（他人 / 不存在一律 404）；
- * - GET /routes/{id}/gpx：公开（与详情同可见性；没有可导出的轨迹点 → 404）。
+ * 轨迹导出（双端，GPX / KML / KMZ）：形状轨迹 / 路线库轨迹 → 本地文件，供两步路、手表、
+ * Google Earth 等工具导入。后端返回文件而非 JSON（附件，坐标 WGS-84）：
+ * - GET /assistant/creative/{id}/{gpx|kml|kmz}：仅本人（他人 / 不存在一律 404）；
+ * - GET /routes/{id}/{gpx|kml|kmz}：公开（与详情同可见性；没有可导出的轨迹点 → 404）。
  *
  * 不走 request()（它只处理 JSON），但沿用同一套约定：
  * - URL 过 assertApiOrigin（API 同源约束）；
@@ -28,21 +28,42 @@ import {
   type ApiError,
 } from './client'
 
+export type TrackFormat = 'gpx' | 'kml' | 'kmz'
+
 /** shared = 已发送到微信聊天（weapp）；downloaded = 已触发浏览器下载（H5）；canceled = 用户取消发送 */
-export type GpxExportResult = 'shared' | 'downloaded' | 'canceled'
+export type TrackExportResult = 'shared' | 'downloaded' | 'canceled'
 
-/** 按钮文案：weapp 是「发送到聊天」而不是存到手机，用「导出」；H5 是真下载 */
-export const gpxExportLabel = (): string =>
-  process.env.TARO_ENV === 'weapp' ? '导出 GPX' : '下载 GPX'
+const FORMAT_EXTS: TrackFormat[] = ['gpx', 'kml', 'kmz']
 
-/** 路线名 → 安全文件名：路径分隔符 / 引号 / 控制字符替换为下划线，去开头的点，统一 .gpx 后缀；空名用兜底 */
-export function gpxFileName(name: string, fallback = 'route.gpx'): string {
-  const cleaned = name
+/** 格式选择菜单（Taro.showActionSheet）的条目；顺序即菜单顺序 */
+export const TRACK_FORMATS: { value: TrackFormat; label: string }[] = [
+  { value: 'gpx', label: 'GPX · 两步路 / 手表 / 运动 App' },
+  { value: 'kml', label: 'KML · Google Earth 等' },
+  { value: 'kmz', label: 'KMZ · 压缩的 KML' },
+]
+
+/** 弹出格式选择；用户取消 → null（不是错误） */
+export async function chooseTrackFormat(): Promise<TrackFormat | null> {
+  try {
+    const res = await Taro.showActionSheet({ itemList: TRACK_FORMATS.map((f) => f.label) })
+    return TRACK_FORMATS[res.tapIndex]?.value ?? null
+  } catch (err) {
+    if (!/cancel/i.test(msgOf(err))) console.warn('[track-export] 格式选择面板打不开:', msgOf(err))
+    return null
+  }
+}
+
+/**
+ * 文件名主体 → 带扩展名的安全文件名：路径分隔符 / 引号 / 控制字符替换为下划线，去开头的点；
+ * 主体自带的 .gpx/.kml/.kmz 后缀先剥掉再按所选格式补；空名用兜底。
+ */
+export function trackFileName(stem: string, format: TrackFormat, fallback = 'route'): string {
+  const cleaned = stem
     .replace(/[\\/:*?"<>|\u0000-\u001f\u007f]/g, '_')
     .trim()
     .replace(/^\.+/, '')
-  if (!cleaned) return fallback
-  return /\.gpx$/i.test(cleaned) ? cleaned : `${cleaned}.gpx`
+  const base = cleaned.replace(new RegExp(`\\.(?:${FORMAT_EXTS.join('|')})$`, 'i'), '')
+  return `${base || fallback}.${format}`
 }
 
 /** 错误体读不出时的兜底文案（后端有 detail 时不用） */
@@ -79,7 +100,7 @@ async function downloadWeapp(url: string, retried: boolean): Promise<string> {
   return res.tempFilePath
 }
 
-async function exportViaWeapp(url: string, fileName: string): Promise<GpxExportResult> {
+async function exportViaWeapp(url: string, fileName: string): Promise<TrackExportResult> {
   const filePath = await downloadWeapp(url, false)
   try {
     await Taro.shareFileMessage({ filePath, fileName })
@@ -92,7 +113,7 @@ async function exportViaWeapp(url: string, fileName: string): Promise<GpxExportR
 }
 
 /** Blob → <a download> 触发浏览器下载（同 sse() 的 H5 分支：H5 走原生 fetch） */
-async function exportViaH5(url: string, fileName: string, retried: boolean): Promise<GpxExportResult> {
+async function exportViaH5(url: string, fileName: string, retried: boolean): Promise<TrackExportResult> {
   let res: Response
   try {
     res = await fetch(url, { headers: authHeaders() })
@@ -129,7 +150,7 @@ function saveBlob(blob: Blob, fileName: string): void {
   setTimeout(() => URL.revokeObjectURL(href), 60_000)
 }
 
-async function exportGpx(path: string, fileName: string): Promise<GpxExportResult> {
+async function exportFile(path: string, fileName: string): Promise<TrackExportResult> {
   const url = apiBaseUrl() + path
   assertApiOrigin(url)
   if (process.env.TARO_ENV === 'h5') return exportViaH5(url, fileName, false)
@@ -140,14 +161,14 @@ async function exportGpx(path: string, fileName: string): Promise<GpxExportResul
   return exportViaWeapp(url, fileName)
 }
 
-/** 导出形状轨迹 GPX（仅本人；后端对他人 / 不存在的 id 一律 404） */
-export function exportCreativeGpx(id: number, fileName: string): Promise<GpxExportResult> {
-  return exportGpx(`/assistant/creative/${id}/gpx`, fileName)
+/** 导出形状轨迹（仅本人；后端对他人 / 不存在的 id 一律 404）；stem 是不带扩展名的文件名主体 */
+export function exportCreativeTrack(id: number, stem: string, format: TrackFormat): Promise<TrackExportResult> {
+  return exportFile(`/assistant/creative/${id}/${format}`, trackFileName(stem, format))
 }
 
-/** 导出路线库轨迹 GPX（公开端点，游客可用；没有可导出的轨迹点时后端 404） */
-export function exportRouteGpx(id: number, fileName: string): Promise<GpxExportResult> {
-  return exportGpx(`/routes/${id}/gpx`, fileName)
+/** 导出路线库轨迹（公开端点，游客可用；没有可导出的轨迹点时后端 404）；stem 是不带扩展名的文件名主体 */
+export function exportRouteTrack(id: number, stem: string, format: TrackFormat): Promise<TrackExportResult> {
+  return exportFile(`/routes/${id}/${format}`, trackFileName(stem, format))
 }
 
 /**
@@ -156,7 +177,7 @@ export function exportRouteGpx(id: number, fileName: string): Promise<GpxExportR
  * 成功：weapp「已发送到聊天」/ H5「已开始下载」；用户取消发送不提示；
  * 失败：showModal 展示完整错误文案（toast 会截断网络错误这类长文案）。
  */
-export async function exportGpxWithFeedback(run: () => Promise<GpxExportResult>): Promise<void> {
+export async function exportTrackWithFeedback(run: () => Promise<TrackExportResult>): Promise<void> {
   try {
     const result = await run()
     if (result === 'shared') {

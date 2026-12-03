@@ -7,9 +7,10 @@
  *   绕行比 ×N.N / 实际半径 m
  * - connector 段（直线连接不可通行）与 has_climb 的显著警示；warnings 列表
  * - 分段列表（kind 徽标 + km + 道路名 labels）
- * - 「返回对话」（navigateBack，兜底回首页）+ 「导出 / 下载 GPX」（api/gpx.ts：weapp 发送到
- *   微信聊天、H5 浏览器下载；文件名 {形状}路线.gpx）；未登录 → 登录提示卡（M8 游客模式口径，
- *   goLoginEntry 由用户确认跳转，不自动 reLaunch）；404 → 「路线不存在」
+ * - 「返回对话」（navigateBack，兜底回首页）+ 「导出轨迹」（api/track-export.ts：先选格式
+ *   GPX / KML / KMZ；weapp 发送到微信聊天、H5 浏览器下载；文件名 {形状}路线.{格式}）；
+ *   未登录 → 登录提示卡（M8 游客模式口径，goLoginEntry 由用户确认跳转，不自动 reLaunch）；
+ *   404 → 「路线不存在」
  */
 import { useCallback, useEffect, useState } from 'react'
 import { Text, View } from '@tarojs/components'
@@ -17,7 +18,7 @@ import Taro, { useRouter } from '@tarojs/taro'
 
 import { creativeGet, type CreativePayload } from '@/api/assistant'
 import { getTokenPair, HOME_PAGE, type ApiError } from '@/api/client'
-import { exportCreativeGpx, exportGpxWithFeedback, gpxExportLabel, gpxFileName } from '@/api/gpx'
+import { chooseTrackFormat, exportCreativeTrack, exportTrackWithFeedback } from '@/api/track-export'
 import { goLoginEntry } from '@/api/guard'
 import { CreativeMap } from '@/components/creative-map'
 import './index.scss'
@@ -87,11 +88,13 @@ export default function CreativeDetail() {
     void Taro.navigateBack().catch(() => void Taro.reLaunch({ url: HOME_PAGE }))
   }
 
-  /* 导出 GPX：按钮自维护 busy 态（「正在导出…」）；提示口径在 exportGpxWithFeedback */
-  const doExport = (): void => {
+  /* 导出轨迹：先选格式，再导出；按钮自维护 busy 态（「正在导出…」），提示口径在 exportTrackWithFeedback */
+  const doExport = async (): Promise<void> => {
     if (exporting || !detail) return
+    const format = await chooseTrackFormat()
+    if (!format) return
     setExporting(true)
-    void exportGpxWithFeedback(() => exportCreativeGpx(detail.id, gpxFileName(`${detail.shape_label}路线`)))
+    void exportTrackWithFeedback(() => exportCreativeTrack(detail.id, `${detail.shape_label}路线`, format))
       .finally(() => setExporting(false))
   }
 
@@ -245,7 +248,7 @@ export default function CreativeDetail() {
         {start ? null : <View className="crpage-seg-empty">该轨迹暂无分段数据</View>}
       </View>
 
-      {/* ---------- 底部操作条：返回对话 + 导出 / 下载 GPX ---------- */}
+      {/* ---------- 底部操作条：返回对话 + 导出轨迹（GPX / KML / KMZ） ---------- */}
       <View className="crpage-action">
         <View className="crpage-action-row">
           <View className="btn btn-ghost crpage-action-back" onClick={goBack}>
@@ -253,15 +256,15 @@ export default function CreativeDetail() {
           </View>
           <View
             className={`btn btn-primary crpage-action-main${exporting ? ' is-loading' : ''}`}
-            onClick={doExport}
+            onClick={() => void doExport()}
           >
-            {exporting ? '正在导出…' : gpxExportLabel()}
+            {exporting ? '正在导出…' : '导出轨迹'}
           </View>
         </View>
         {/* weapp 没有「下载到手机」：先说明文件去向，免得用户被系统选人界面弄懵 */}
         {process.env.TARO_ENV === 'weapp' ? (
           <View className="crpage-action-hint">
-            GPX 文件将发送到微信聊天，可发给「文件传输助手」后在电脑保存
+            轨迹文件将发送到微信聊天，可发给「文件传输助手」后在电脑保存
           </View>
         ) : null}
       </View>

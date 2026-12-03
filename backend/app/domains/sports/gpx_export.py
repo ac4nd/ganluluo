@@ -2,7 +2,7 @@
 
 形状路线（assistant/creative）与路线库轨迹（sports/routes）两个下载端点共用。
 坐标一律 WGS-84（GPX 标准）——不得把 GCJ-02 展示坐标写进文件。
-点清洗口径（build_gpx / segment_from_track_points 一致）：位置非法（非数值、
+点清洗口径（clean_points，GPX/KML/KMZ 的解析与导出共用）：位置非法（非数值、
 NaN/inf、越界）才丢点；海拔缺失或非法置空（不写 <ele>）。
 """
 from __future__ import annotations
@@ -53,12 +53,23 @@ def segment_from_track_points(points: Iterable[Mapping[str, Any]] | None) -> lis
     return out
 
 
+def clean_points(points: Iterable[Sequence[Any]]) -> list[Point]:
+    """点清洗（导入解析与三种格式的导出共用）：位置非法（非数值/NaN/inf/越界）丢点，海拔非法置空。"""
+    out: list[Point] = []
+    for raw in points:
+        lat, lon = _as_finite(raw[0]), _as_finite(raw[1])
+        if lat is None or lon is None or not -90.0 <= lat <= 90.0 or not -180.0 <= lon <= 180.0:
+            continue
+        out.append((lat, lon, _as_finite(raw[2])))
+    return out
+
+
 def build_gpx(name: str, segments: Iterable[Segment], *, description: str = "",
               created_at: datetime | None = None) -> str:
     """轨迹点列 → GPX 1.1 文本（单个 <trk>，每段一个 <trkseg>）。
 
-    非法点（经纬度非数值/NaN/越界）被跳过，海拔非法置空；有效点不足 2 个的段
-    整段丢弃；最终不足 2 个点 → ValueError("轨迹点不足")。
+    点先过 clean_points；有效点不足 2 个的段整段丢弃；最终不足 2 个点 →
+    ValueError("轨迹点不足")。
     """
     gpx = gpxpy.gpx.GPX()
     gpx.creator = CREATOR
@@ -69,32 +80,31 @@ def build_gpx(name: str, segments: Iterable[Segment], *, description: str = "",
     gpx.tracks.append(track)
     written = 0
     for points in segments:
+        pts = clean_points(points)
+        if len(pts) < 2:
+            continue
         seg = gpxpy.gpx.GPXTrackSegment()
-        for raw in points:
-            lat, lon = _as_finite(raw[0]), _as_finite(raw[1])
-            if lat is None or lon is None or not -90.0 <= lat <= 90.0 or not -180.0 <= lon <= 180.0:
-                continue
-            seg.points.append(gpxpy.gpx.GPXTrackPoint(latitude=lat, longitude=lon,
-                                                      elevation=_as_finite(raw[2])))
-        if len(seg.points) >= 2:
-            track.segments.append(seg)
-            written += len(seg.points)
+        seg.points.extend(gpxpy.gpx.GPXTrackPoint(latitude=lat, longitude=lon, elevation=ele)
+                          for lat, lon, ele in pts)
+        track.segments.append(seg)
+        written += len(pts)
     if written < 2:
         raise ValueError("轨迹点不足")
     return gpx.to_xml()
 
 
-def attachment_headers(filename: str) -> dict[str, str]:
+def attachment_headers(filename: str, ext: str = "gpx") -> dict[str, str]:
     """下载响应头：ASCII 兜底文件名 + RFC 5987 的 UTF-8 文件名（中文文件名靠后者）。
 
-    文件名来自路线名（外部输入）：去掉控制字符与引号防头部注入，统一补 .gpx 后缀；
-    全非 ASCII 的名字 ASCII 兜底为 route.gpx。
+    文件名来自路线名（外部输入）：去掉控制字符与引号防头部注入，统一补 .{ext} 后缀；
+    全非 ASCII 的名字 ASCII 兜底为 route.{ext}。
     """
+    ext = ext.lower().lstrip(".")
     name = _HEADER_UNSAFE.sub("_", filename).strip() or "route"
-    if not name.lower().endswith(".gpx"):
-        name += ".gpx"
+    if not name.lower().endswith(f".{ext}"):
+        name += f".{ext}"
     ascii_name = _ASCII_SAFE.sub("_", name.encode("ascii", "replace").decode("ascii"))
-    if not ascii_name[:-4].strip("._-"):
-        ascii_name = "route.gpx"
+    if not ascii_name[: -len(ext) - 1].strip("._-"):
+        ascii_name = f"route.{ext}"
     return {"Content-Disposition":
             f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(name, safe='')}"}

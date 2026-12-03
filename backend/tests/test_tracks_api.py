@@ -5,7 +5,9 @@ tmp_path（同 test_track_store 先例），不污染真实 backend/uploads/。
 测试用户一律 register_and_login（无字面量凭据）。
 """
 
+import io
 import textwrap
+import zipfile
 
 import pytest
 from sqlalchemy import select
@@ -26,6 +28,25 @@ SINGLE_POINT_GPX = textwrap.dedent("""\
       </trkseg></trk>
     </gpx>
     """)
+
+# 与 GPX 夹具同样三个点（KML 坐标是 lon,lat,ele，经度在前）
+KML = textwrap.dedent("""\
+    <?xml version="1.0" encoding="UTF-8"?>
+    <kml xmlns="http://www.opengis.net/kml/2.2"><Document><Placemark><LineString><coordinates>
+    118.8200,30.1200,420
+    118.8250,30.1250,520
+    118.8300,30.1300,620
+    </coordinates></LineString></Placemark></Document></kml>
+    """)
+
+
+def kmz(members: dict[str, bytes] | None = None) -> bytes:
+    """仅含 doc.kml（默认为 KML 夹具）的 KMZ 字节。"""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for name, content in (members or {"doc.kml": KML.encode()}).items():
+            zf.writestr(name, content)
+    return buf.getvalue()
 
 
 @pytest.fixture()
@@ -88,15 +109,15 @@ async def test_upload_201_full_contract(client, db, tmp_tracks_dir):
     published = (await client.get("/routes")).json()
     assert published and all(row["id"] != body["route_id"] for row in published)
 
-    # 文件落盘可读回（走 read_gpx 白名单校验 + 物理读取）
-    assert track_store.read_gpx(rt.gpx_object) == GPX
+    # 文件落盘可读回（走 read_track_text 白名单校验 + 物理读取）
+    assert track_store.read_track_text(rt.gpx_object) == GPX
 
 
 async def test_upload_wrong_suffix_422(client, db, tmp_tracks_dir):
     h = await _auth(client, "suffix@b.com")
     r = await client.post("/tracks", headers=h, **_upload_body(GPX.encode("utf-8"), "a.txt"))
     assert r.status_code == 422
-    assert r.json()["detail"] == "仅支持 .gpx 文件"
+    assert r.json()["detail"] == "仅支持 .gpx / .kml / .kmz 文件"
     await _assert_no_rows(db, tmp_tracks_dir)
 
 
@@ -147,10 +168,75 @@ async def test_upload_missing_file_404(client, db, tmp_tracks_dir, monkeypatch):
     def _missing(key: str) -> str:
         raise FileNotFoundError(key)
 
-    monkeypatch.setattr(track_store, "read_gpx", _missing)
+    monkeypatch.setattr(track_store, "read_track_bytes", _missing)
     h = await _auth(client, "gone@b.com")
     r = await client.post("/tracks", headers=h, **_upload_body(GPX.encode("utf-8")))
     assert r.status_code == 404
     assert (await db.execute(select(Route))).scalars().all() == []
     assert (await db.execute(select(RouteTrack))).scalars().all() == []
     assert list(tmp_tracks_dir.glob("*.gpx"))  # 文件已写，读回失败在落库前拦截
+
+
+# ---------- KML / KMZ：与 GPX 同一条管线，解析按内容识别格式 ----------
+
+
+async def test_upload_kml_and_kmz_201(client, db, tmp_tracks_dir):
+    """KML / KMZ 与 GPX 走同一条管线：原文件按上传格式落盘，点被同样解析入库。"""
+    h = await _auth(client, "kml@b.com")
+    r = await client.post("/tracks", headers=h, **_upload_body(KML.encode(), "line.kml"))
+    assert r.status_code == 201
+    body = r.json()
+    assert body["points"] == 3 and body["climb_m"] == 200  # 与 GPX 夹具同样的三个点
+    db.expire_all()
+    rt = await db.get(RouteTrack, body["track_id"])
+    route = await db.get(Route, body["route_id"])
+    assert rt is not None and rt.gpx_object.endswith(".kml") and rt.points == 3 and rt.processed is True
+    assert track_store.read_track_text(rt.gpx_object) == KML  # 原样落盘
+    assert route is not None and len(route.track_points) == 2 and route.climb_m == 200  # 简化后 2 点
+
+    data = kmz()
+    r = await client.post("/tracks", headers=h, **_upload_body(data, "line.kmz"))
+    assert r.status_code == 201
+    body2 = r.json()
+    assert body2["points"] == 3 and body2["climb_m"] == 200
+    db.expire_all()
+    rt2 = await db.get(RouteTrack, body2["track_id"])
+    assert rt2 is not None and rt2.gpx_object.endswith(".kmz")
+    assert track_store.read_track_bytes(rt2.gpx_object) == data
+    assert sorted(p.suffix for p in tmp_tracks_dir.iterdir()) == [".kml", ".kmz"]
+
+
+async def test_upload_format_follows_content_not_suffix(client, db, tmp_tracks_dir):
+    """后缀写错也能传：内容是 KML、文件名叫 .gpx → 按 KML 解析并按 .kml 落盘。"""
+    h = await _auth(client, "suffix-lie@b.com")
+    r = await client.post("/tracks", headers=h, **_upload_body(KML.encode(), "line.gpx"))
+    assert r.status_code == 201
+    rt = await db.get(RouteTrack, r.json()["track_id"])
+    assert rt is not None and rt.gpx_object.endswith(".kml")
+
+
+@pytest.mark.parametrize("filename,content,prefix", [
+    ("a.kml", b"<kml><Placemark><LineString>", "KML 解析失败"),
+    ("a.kml", b'<?xml version="1.0"?><!DOCTYPE kml [<!ENTITY a "x">]><kml/>', "KML 解析失败"),
+    ("a.gpx", b"this is not xml", "GPX 解析失败"),
+])
+async def test_upload_unparseable_422_names_format(client, db, tmp_tracks_dir, filename, content, prefix):
+    h = await _auth(client, "unparseable@b.com")
+    r = await client.post("/tracks", headers=h, **_upload_body(content, filename))
+    assert r.status_code == 422
+    assert r.json()["detail"].startswith(prefix)
+    await _assert_no_rows(db, tmp_tracks_dir)
+
+
+async def test_upload_kmz_errors_422(client, db, tmp_tracks_dir):
+    h = await _auth(client, "bad-kmz@b.com")
+    # 不是 zip / 包里没有 .kml / 包里的 KML 解析不了：都挡在落盘之前
+    for content, message in [
+        (b"PK\x03\x04 not really a zip", "KMZ 不是有效的压缩包"),
+        (kmz({"readme.txt": b"x"}), "KMZ 内没有 .kml 文件"),
+        (kmz({"doc.kml": b"<kml>"}), "KML 解析失败"),
+    ]:
+        r = await client.post("/tracks", headers=h, **_upload_body(content, "a.kmz"))
+        assert r.status_code == 422, message
+        assert message in r.json()["detail"]
+    await _assert_no_rows(db, tmp_tracks_dir)

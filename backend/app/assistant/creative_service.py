@@ -7,7 +7,9 @@
 - 三级 `generate`：load_network 取起点附近路网 → fit_shape_by_name 拟合 →
   CreativeRoute 落库（WGS-84 原样 JSON）；
 - `display_payload`：客户端 payload 的唯一出口（SSE creative 事件与 API 共用），
-  所有坐标 WGS-84 → GCJ-02（小程序底图为腾讯 GCJ-02 地图）。
+  所有坐标 WGS-84 → GCJ-02（小程序底图为腾讯 GCJ-02 地图）；
+- `export_track`：形状路线 → GPX / KML / KMZ 下载文件（坐标同样取落库的 WGS-84，
+  按真实步行顺序：接驳去程 → 环线 → 接驳回程）。
 
 SQL 一律 ORM select + 绑定参数；名称过滤在 Python 侧对 published 路线的
 瘦身查询（Route.id, Route.name）完成。几何/相似度引擎（shapes/shapefit）与本
@@ -28,7 +30,8 @@ from app.assistant.shapefit.graph import haversine_m
 from app.assistant.shapefit.similarity import shape_similarity
 from app.assistant.shapes import SHAPE_LABELS, build_shape, detect_shape_in_name
 from app.assistant.tools import route_card
-from app.domains.sports.gpx_export import Point, build_gpx
+from app.domains.sports.gpx_export import Point
+from app.domains.sports.track_format import TRACK_FORMATS, build_track_file
 from app.models.creative import CreativeRoute
 from app.models.route import Route
 from app.models.user import User
@@ -272,12 +275,12 @@ def walking_segments(result: dict) -> list[list[Point]]:
     return [out, *loop_pts, list(reversed(out))]
 
 
-def export_gpx(row: CreativeRoute) -> tuple[str, str]:
-    """形状路线 → (GPX 1.1 文本, 建议文件名)。
+def export_track(row: CreativeRoute, fmt: str = "gpx") -> tuple[str | bytes, str]:
+    """形状路线 → (轨迹文件内容, 文件名)；fmt = gpx / kml / kmz。
 
-    坐标取落库的 WGS-84 result（GPX 标准），绝不用 GCJ-02 展示载荷；描述里带上
+    坐标取落库的 WGS-84 result（GPX/KML 标准），绝不用 GCJ-02 展示载荷；描述里带上
     相似度/贴合率/里程与全部告警（直线连接、攀爬），导入两步路、手表后仍能看到。
-    点列损坏/为空 → ValueError("轨迹点不足")。
+    未知格式 / 点列损坏/为空 → ValueError。
     """
     data: dict[str, Any] = dict(row.result)
     label = SHAPE_LABELS.get(str(data.get("shape") or row.shape), str(row.shape))
@@ -296,4 +299,8 @@ def export_gpx(row: CreativeRoute) -> tuple[str, str]:
     warnings = [str(w) for w in data.get("warnings") or []]
     if warnings:
         desc += "；" + "；".join(warnings)
-    return build_gpx(name, walking_segments(data), description=desc), f"{name}.gpx"
+    info = TRACK_FORMATS.get(fmt)
+    if info is None:
+        raise ValueError(f"不支持的轨迹格式：{fmt}")
+    content, _ = build_track_file(fmt, name, walking_segments(data), description=desc)
+    return content, f"{name}.{info.ext}"

@@ -1,4 +1,5 @@
-"""形状轨迹端点（M9 creative）：POST /assistant/creative 生成并落库、GET 归属查询与 GPX 下载。
+"""形状轨迹端点（M9 creative）：POST /assistant/creative 生成并落库、GET 归属查询与
+GPX / KML / KMZ 下载。
 
 与 chat SSE 同款短窗防刷（5/minute per-user）。错误映射（引擎/数据源异常 →
 结构化错误体，而非 HTTPException.detail）：
@@ -22,7 +23,8 @@ from app.assistant.shapefit.fit import ShapeFitError
 from app.assistant.shapes import SHAPE_KEYWORDS
 from app.core.db import get_session
 from app.core.rate_limit import limiter, user_key
-from app.domains.sports.gpx_export import GPX_MEDIA_TYPE, attachment_headers
+from app.domains.sports.gpx_export import attachment_headers
+from app.domains.sports.track_format import TRACK_FORMATS
 from app.models.creative import CreativeRoute
 from app.models.user import User
 
@@ -82,6 +84,19 @@ async def get_creative(creative_id: int, user: User = Depends(get_current_user),
     return creative_service.display_payload(row, row_id=row.id)
 
 
+async def _export_creative(session: AsyncSession, creative_id: int, user: User,
+                           fmt: str) -> Response:
+    """GPX / KML / KMZ 三个下载端点共用的流程（口径见 download_creative_gpx）。"""
+    row = await _owned_creative(session, creative_id, user)
+    info = TRACK_FORMATS[fmt]
+    try:
+        content, filename = creative_service.export_track(row, fmt)
+    except ValueError:
+        raise HTTPException(status_code=404, detail="该路线没有可导出的轨迹") from None
+    return Response(content=content, media_type=info.media_type,
+                    headers=attachment_headers(filename, ext=fmt))
+
+
 @router.get("/creative/{creative_id}/gpx")
 async def download_creative_gpx(creative_id: int, user: User = Depends(get_current_user),
                                 session: AsyncSession = Depends(get_session)) -> Response:
@@ -90,10 +105,18 @@ async def download_creative_gpx(creative_id: int, user: User = Depends(get_curre
     坐标为落库的 WGS-84（不是展示用的 GCJ-02），按真实步行顺序输出：
     接驳去程 → 环线 → 接驳回程。
     """
-    row = await _owned_creative(session, creative_id, user)
-    try:
-        gpx_text, filename = creative_service.export_gpx(row)
-    except ValueError:
-        raise HTTPException(status_code=404, detail="该路线没有可导出的轨迹") from None
-    return Response(content=gpx_text, media_type=GPX_MEDIA_TYPE,
-                    headers=attachment_headers(filename))
+    return await _export_creative(session, creative_id, user, "gpx")
+
+
+@router.get("/creative/{creative_id}/kml")
+async def download_creative_kml(creative_id: int, user: User = Depends(get_current_user),
+                                session: AsyncSession = Depends(get_session)) -> Response:
+    """形状路线 KML 下载（KML 2.2，坐标 lon,lat[,ele]）；归属与坐标口径同 GPX 下载。"""
+    return await _export_creative(session, creative_id, user, "kml")
+
+
+@router.get("/creative/{creative_id}/kmz")
+async def download_creative_kmz(creative_id: int, user: User = Depends(get_current_user),
+                                session: AsyncSession = Depends(get_session)) -> Response:
+    """形状路线 KMZ 下载（仅含 doc.kml 的 zip）；归属与坐标口径同 GPX 下载。"""
+    return await _export_creative(session, creative_id, user, "kmz")

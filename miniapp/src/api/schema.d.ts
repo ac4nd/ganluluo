@@ -283,6 +283,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/assistant/creative/{creative_id}/kml": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download Creative Kml
+         * @description 形状路线 KML 下载（KML 2.2，坐标 lon,lat[,ele]）；归属与坐标口径同 GPX 下载。
+         */
+        get: operations["download_creative_kml_assistant_creative__creative_id__kml_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/assistant/creative/{creative_id}/kmz": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download Creative Kmz
+         * @description 形状路线 KMZ 下载（仅含 doc.kml 的 zip）；归属与坐标口径同 GPX 下载。
+         */
+        get: operations["download_creative_kmz_assistant_creative__creative_id__kmz_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/assistant/memory": {
         parameters: {
             query?: never;
@@ -594,11 +634,52 @@ export interface paths {
          * Download Route Gpx
          * @description 路线库 GPX 下载（WGS-84）。可见性与详情一致：按 id 看得到就能导出。
          *
-         *     已发布路线优先原样返回上传的原始文件（POST /tracks 落盘的那份，含用户自己的
-         *     时间戳）；草稿、或文件丢失/损坏时，回退到库内简化点 route.track_points
-         *     （POST /routes/{id}/track 只落简化点、不落文件）。两处都没有可用轨迹点 → 404。
+         *     已发布路线优先原样返回上传的原始文件（POST /tracks 落盘的那份，仅当它本身就是
+         *     同一格式）；草稿、原始文件是别的格式、或文件丢失/损坏时，回退到库内简化点
+         *     track_points（POST /routes/{id}/track 只落简化点、不落文件）。两处都没有可用
+         *     轨迹点 → 404。
          */
         get: operations["download_route_gpx_routes__route_id__gpx_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/routes/{route_id}/kml": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download Route Kml
+         * @description 路线库 KML 下载（KML 2.2，坐标 lon,lat[,ele]）；可见性与回退口径同 GPX 下载。
+         */
+        get: operations["download_route_kml_routes__route_id__kml_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/routes/{route_id}/kmz": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download Route Kmz
+         * @description 路线库 KMZ 下载（仅含 doc.kml 的 zip）；可见性与回退口径同 GPX 下载。
+         */
+        get: operations["download_route_kmz_routes__route_id__kmz_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -616,7 +697,12 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Upload Track */
+        /**
+         * Upload Track
+         * @description 给已有路线上传轨迹：请求体是 GPX / KML / KMZ 的原始字节（按内容识别格式）。
+         *
+         *     只落简化点与统计，不落原文件（要保留原文件走 POST /tracks）。
+         */
         post: operations["upload_track_routes__route_id__track_post"];
         delete?: never;
         options?: never;
@@ -1745,6 +1831,68 @@ export interface operations {
             };
         };
     };
+    download_creative_kml_assistant_creative__creative_id__kml_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                creative_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    download_creative_kmz_assistant_creative__creative_id__kmz_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                creative_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_memory_assistant_memory_get: {
         parameters: {
             query?: never;
@@ -2414,6 +2562,68 @@ export interface operations {
         };
     };
     download_route_gpx_routes__route_id__gpx_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                route_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    download_route_kml_routes__route_id__kml_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                route_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    download_route_kmz_routes__route_id__kmz_get: {
         parameters: {
             query?: never;
             header?: never;
