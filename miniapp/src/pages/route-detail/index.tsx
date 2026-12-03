@@ -4,7 +4,8 @@
  * - 指标四项（难度★/里程/爬升/用时）+ clarity chips（信号/补给/下撤点为 P2 G-10 占位「待后端」）
  * - elevation SVG 折线（零依赖手绘）+ pace SVG 折线 + terrain 比例条 + warning 安全提醒
  *   + required_gear 装备 chips（MVP 直接展示，与我的装备比对留 Task 后续）
- * - 轨迹 tab：track_points 俯视小图（lat/lon 连线）+ ele 曲线；无轨迹显示空态（F-3 已修，
+ * - 轨迹 tab：track_points 俯视小图（lat/lon 连线）+ ele 曲线 + 「下载 GPX」（api/gpx.ts，
+ *   weapp 发送到微信聊天 / H5 浏览器下载）；无轨迹显示空态（F-3 已修，
  *   种子路线未上传轨迹为 null）
  * - 「加入计划」→ 半屏表单（date/time picker）→ POST /trips → toast → 跳 /pages/trips（Task 4 落地，
  *   未注册则回退 navigateBack）；收藏按钮 UI 位 → toast「收藏功能待后端」（G-13）
@@ -29,6 +30,12 @@ import { createTrip } from '@/api/trips'
 import { getCatalog } from '@/api/gear'
 import { SPORTS } from '@/api/profile'
 import { requireAuth } from '@/api/guard'
+import {
+  exportRouteGpx,
+  exportGpxWithFeedback,
+  gpxExportLabel,
+  gpxFileName,
+} from '@/api/gpx'
 import { type ApiError } from '@/api/client'
 import './index.scss'
 
@@ -187,6 +194,8 @@ export default function RouteDetail() {
   const [meetPlace, setMeetPlace] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [submitErr, setSubmitErr] = useState('')
+  // 轨迹 tab「下载 GPX」busy 态（公开端点，游客可用，不走 requireAuth）
+  const [exporting, setExporting] = useState(false)
 
   const load = useCallback(async (): Promise<void> => {
     if (!Number.isFinite(routeId) || routeId <= 0) {
@@ -282,6 +291,14 @@ export default function RouteDetail() {
 
   const tapFavorite = (): void => {
     void Taro.showToast({ title: '收藏功能待后端', icon: 'none' })
+  }
+
+  /* 下载 GPX：按钮自维护 busy 态；提示口径在 exportGpxWithFeedback。文件名取路线名 */
+  const doExportGpx = (): void => {
+    if (exporting || !detail) return
+    setExporting(true)
+    void exportGpxWithFeedback(() => exportRouteGpx(detail.id, gpxFileName(detail.name)))
+      .finally(() => setExporting(false))
   }
 
   const goBack = (): void => {
@@ -653,6 +670,17 @@ export default function RouteDetail() {
                   <View className="chart-empty">轨迹点缺少海拔数据</View>
                 )}
               </View>
+              <View
+                className={`btn btn-ghost rd-export${exporting ? ' is-loading' : ''}`}
+                onClick={doExportGpx}
+              >
+                {exporting ? '正在导出…' : gpxExportLabel()}
+              </View>
+              {process.env.TARO_ENV === 'weapp' ? (
+                <View className="rd-export-hint">
+                  GPX 文件将发送到微信聊天，可发给「文件传输助手」后在电脑保存
+                </View>
+              ) : null}
               <View className="track-note">
                 3D 影像轨迹飞行依赖 track_points（F-3 已暴露），播放器在后续任务接入。
               </View>

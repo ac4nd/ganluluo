@@ -84,7 +84,8 @@ export interface ApiError {
   raw?: unknown
 }
 
-function msgOf(err: unknown): string {
+/** Taro API / fetch 的 fail 形态（errMsg）与 Error.message 统一取文案 */
+export function msgOf(err: unknown): string {
   const e = err as { errMsg?: string; message?: string } | undefined
   return e?.errMsg || e?.message || String(err)
 }
@@ -253,6 +254,14 @@ function refreshOnce(): Promise<TokenPair> {
     })
   }
   return refreshing
+}
+
+/**
+ * 401 单飞刷新的对外出口：旁路 API（gpx.ts 等不走 request() 的通道）拿到 401 后
+ * 调它换新 token，再自己重试一次（重试时重新取 authHeaders()，必带新 token）。
+ */
+export function refreshAuth(): Promise<TokenPair> {
+  return refreshOnce()
 }
 
 /**

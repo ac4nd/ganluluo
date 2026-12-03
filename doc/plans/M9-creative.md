@@ -169,8 +169,12 @@
 
 ## 追加：GPX 导出（2026-12-03）
 
-导入两步路、手表等工具用；仅后端接口，小程序尚无下载入口（KML/KMZ 未做）。共用纯函数 `app/domains/sports/gpx_export.py`（`build_gpx` / `attachment_headers` / `segment_from_track_points`），坐标一律 WGS-84（GPX 标准，不用 GCJ-02 展示值）。
+导入两步路、手表等工具用；后端两个下载接口 + 小程序两个页面入口（KML/KMZ 未做）。共用纯函数 `app/domains/sports/gpx_export.py`（`build_gpx` / `attachment_headers` / `segment_from_track_points`），坐标一律 WGS-84（GPX 标准，不用 GCJ-02 展示值）。
 
 - `GET /assistant/creative/{id}/gpx`（仅本人，他人与不存在一律 404）：按真实步行顺序输出 接驳去程 → 环线各段 → 接驳回程（展示载荷里接驳是去程+回程合写并排在环线之前，只为画图）；文件名 `{形状}路线.gpx`，描述里带相似度/贴合率/里程与全部告警（直线连接不可通行、攀爬）。真实路网验证：福田 CBD 爱心 18 段，段间首尾相接、起终点重合，文件内 9.223 km vs 落库 9.213 km
 - `GET /routes/{id}/gpx`（可见性与详情一致，按 id 看得到即可导出）：**已发布**路线优先原样返回上传的原始文件（`POST /tracks` 落盘的那份）；草稿不外发原始文件（可能带作者/时间戳等元数据，而按 id 访问是公开的），与"文件丢失/损坏"一样回退到库内简化点 `track_points`（`POST /routes/{id}/track` 只落简化点不落文件）；都没有可用点 → 404「该路线没有可导出的轨迹」
 - 响应：`Content-Type: application/gpx+xml`；`Content-Disposition: attachment; filename="<ASCII 兜底>.gpx"; filename*=UTF-8''<百分号编码>`（路线名去控制字符/引号，防头部注入）
+- 小程序入口（`miniapp/src/api/gpx.ts` + 形状轨迹详情页底部操作条「导出 / 下载 GPX」+ 路线详情页「轨迹」tab 有轨迹时的同名按钮）：不走 `request()`（返回文件），但沿用同一套约定——`assertApiOrigin` 同源校验、带 Authorization、401 走 `refreshAuth()` 单飞刷新后重试一次（重试带新 token）、非 2xx 归一化 `ApiError`。文件名由页面按路线名本地生成（`gpxFileName`，响应头跨域不可读不依赖它）
+  - weapp：`Taro.downloadFile` → 临时文件 → `Taro.shareFileMessage` 发送到微信聊天（小程序不能把文件存进手机公共目录，发到「文件传输助手」再在电脑 / 其他 App 打开是唯一通用出口；基础库 ≥ 2.16.1，过低时 `canIUse` 先于下载失败；**公众平台需把 API 域名加入 downloadFile 合法域名**）。用户取消发送不算错误。按钮文案「导出 GPX」+ 一行去向说明
+  - H5：`fetch` + Authorization → Blob → `<a download>` 触发浏览器下载。按钮文案「下载 GPX」
+  - 提示口径在 `exportGpxWithFeedback`：成功 toast（「已发送到聊天」/「已开始下载」），失败 `showModal` 展示完整文案；busy 态由按钮自维护「正在导出…」，不用遮罩式 loading（weapp 下载后紧接着弹系统选人界面，遮罩会盖在上面）

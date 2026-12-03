@@ -346,6 +346,25 @@
   color: var(--color-dim);
 }
 
+/* 下载 GPX（btn-ghost 共享原语在 app.scss；有轨迹才渲染）+ weapp 文件去向说明 */
+.rd-export {
+  margin-top: 24px;
+  height: 92px;
+  font-size: 28px;
+
+  &.is-loading {
+    opacity: 0.7;
+  }
+}
+
+.rd-export-hint {
+  margin-top: 10px;
+  font-size: 20px;
+  line-height: 1.5;
+  color: var(--color-dim);
+  text-align: center;
+}
+
 .track-empty {
   margin-top: 48px;
 
